@@ -274,11 +274,11 @@ markdown_notes = """\
 - **Not here yet:**
   - averaging the gradients over each observation's GTI span instead of its
     dwell;
-  - references back to 2000Q1. The data are there (about 1,080 matched
-    sources in 2000-2003; cheta's OOBAGRD3 and OOBAGRD6 start on
-    1999-12-31), but it needs `START` moved to 2000 and the references
-    started separately from the fit. There is no gradient telemetry for
-    1999.
+  - references back to 1999Q3. The data are there (about 1,080 matched
+    sources in 2000-2003; cheta's OOBAGRD3 and OOBAGRD6 start at launch,
+    1999:204), but it needs `START` moved back and the references started
+    separately from the fit. astromon has no observations before
+    2000-01-31, so the 1999 rows cannot be checked against X-ray positions.
 """
 
 nb = nbf.v4.new_notebook()

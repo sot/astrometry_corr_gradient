@@ -73,8 +73,9 @@ Still open:
   calibration), or the observation's GTI span. On 23059 the fid-range and
   dwell means give terms within 0.0005".
 - The reference table starts at 2004Q1 for now, so observations before 2004
-  get no term. Rows back to 2000Q1 will be added; there is no gradient
-  telemetry before 2000.
+  get no term. Rows back to 1999Q3 can be added: cheta's OOBAGRD3 and
+  OOBAGRD6 start at launch (1999:204). astromon has no observations before
+  2000-01-31, so the 1999 rows cannot be checked against X-ray positions.
 
 Units are K, as the OBC files label the gradients. Each gradient is a
 temperature difference between two periscope thermistors (OOBAGRD3: RT 505 to
