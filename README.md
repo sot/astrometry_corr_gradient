@@ -41,6 +41,22 @@ quarter.
 - `astrometry_corr_gradient/fid_shift.py`, `scripts/shift_fids.py` and
   `scripts/compare_asol.py`: the term applied to the fid centroids, for a
   test in the aspect pipeline (below).
+- `scripts/make_early_references.py` and
+  `astrometry_corr_gradient/data/early_references.ecsv`: the reference rows
+  for 1999Q3 to 2003Q4, before the calibration's matched sources start, from
+  telemetry alone (each quarter's median over every kadi dwell's mean).
+  `update_gradient_term_data.py` puts them ahead of the calibration's rows.
+- `astrometry_corr_gradient/caldb_files.py` and
+  `scripts/make_calalign_files.py`: the full set of CALALIGN files with the
+  gradient term, one per calendar quarter, from the shipped files
+  (`python scripts/make_calalign_files.py ~/caldb/pcad/align OUT_DIR`). Every
+  shipped epoch is split at the quarter boundaries; the shipped matrices stay
+  in force over the same times, and from 2021-07-02 12:00 the quarterly
+  matrices take over. PERIFIDCORR keeps one row: its four periscope
+  coefficients (now with their unit, deg/K) and the term in normalized form
+  (GRAD_* in deg per sigma, SIG_* and REF_* in K, REF_QTR, REF_FROM).
+  Untouched extensions are written back byte for byte. Nothing is written
+  into a CALDB.
 - `notebooks/`: the calibration, the prototype for the developers, and the
   residual check. Each notebook is built by its `build_*.py` script.
 

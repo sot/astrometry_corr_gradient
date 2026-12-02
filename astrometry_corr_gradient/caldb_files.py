@@ -1,0 +1,401 @@
+"""CALALIGN files with the gradient term: one file per calendar quarter, the term in PERIFIDCORR.
+
+Made from the shipped CALALIGN files (a folder of them, as in the CALDB) and
+this package's numbers:
+
+- **Files and times.** Every shipped file's start (CVSD0001) up to
+  ``quarterly_from``, and 00:00 UTC on every calendar quarter's first day. So
+  each file covers one quarter, and each shipped matrix stays in force over
+  exactly the same times as before.
+- **CALALIGN.** Before ``quarterly_from``, the shipped matrices, unchanged.
+  From it, the quarterly matrices: each detector's ACA_MISALIGN with that
+  quarter's dy and dz (``data/calalign_mock_n0011.ecsv``) and the shipped
+  matrix's roll.
+- **PERIFIDCORR.** Still one row: its four periscope coefficients unchanged
+  (now with their unit, deg/K, as the ECR gives it) and the gradient term in
+  its normalized form, for the file's quarter::
+
+      term_y = GRAD_Y_OOBAGRD3 * (G3 - REF_OOBAGRD3) / SIG_OOBAGRD3
+               + GRAD_Y_OOBAGRD6 * (G6 - REF_OOBAGRD6) / SIG_OOBAGRD6
+
+  and likewise term_z, in degrees, subtracted from ang_y_sm and ang_z_sm
+  (``term_from_perifidcorr()``). GRAD_* (deg per sigma) are k = c x s; SIG_*
+  and REF_* are in K; REF_QTR is the file's quarter and REF_FROM the quarter
+  its references were measured in. Column names are placeholders until CXC's
+  conventions settle them.
+- **Headers.** CVSD0001 and CVST0001 (wherever the shipped file has them, and
+  always on CALALIGN) and TSTART and TSTOP set to the file's times, DATE to
+  when it was made, a HISTORY line, and checksums computed as each file is written.
+
+Nothing here writes into a CALDB: ``write_file_set()`` writes the files and a
+manifest to a folder of their own. Needs the Quaternion package for the
+matrices.
+"""
+
+import warnings
+from pathlib import Path
+
+import numpy as np
+from astropy.io import fits
+from astropy.table import Table
+from cxotime import CxoTime
+
+from astrometry_corr_gradient.calibration import quarter_label, quarter_start
+from astrometry_corr_gradient.gradient_term import (
+    GRADIENT_MSIDS,
+    label_index,
+    quarter_index,
+)
+
+VERSION = "N0011"
+QUARTERLY_FROM = (
+    "2021-07-02T12:00:00"  # the last shipped epoch, where quarterly matrices start
+)
+OPEN_STOP = "2050:001:00:00:00.000"  # TSTOP of the file still in force
+AXIS_LETTER = {"dy": "Y", "dz": "Z"}  # dy goes with ang_y_sm, dz with ang_z_sm
+GRADIENT_COLUMNS = {
+    (axis_name, name): f"GRAD_{AXIS_LETTER[axis_name]}_{name}"
+    for axis_name in ("dy", "dz")
+    for name in GRADIENT_MSIDS
+}
+PERISCOPE_COLUMNS = (
+    "PERI_Y_OOBAGRD3",
+    "PERI_Y_OOBAGRD6",
+    "PERI_Z_OOBAGRD3",
+    "PERI_Z_OOBAGRD6",
+)
+
+
+def misalign_matrix(dy: float, dz: float, roll: float) -> np.ndarray:
+    """An ACA misalignment matrix with yaw ``dy`` and minus pitch ``dz`` (arcsec) and ``roll`` (deg).
+
+    The inverse of ``misalign_offsets()``; dy and dz as astromon's ``get_offsets``
+    reads them.
+    """
+    from Quaternion import Quat
+
+    return np.asarray(Quat(equatorial=[dy / 3600, dz / 3600, roll]).transform)
+
+
+def misalign_offsets(matrix: np.ndarray) -> tuple[float, float, float]:
+    """dy, dz (arcsec: yaw and minus pitch) and roll (deg) of an ACA misalignment matrix."""
+    from Quaternion import Quat
+
+    quaternion = Quat(transform=np.asarray(matrix, float))
+    return (
+        float(quaternion.yaw * 3600),
+        float(-quaternion.pitch * 3600),
+        float(quaternion.roll),
+    )
+
+
+def shipped_epochs(folder: str | Path) -> Table:
+    """The shipped CALALIGN files in ``folder``, in time order: each file's path and start (CVSD0001).
+
+    Raises
+    ------
+    ValueError
+        If the folder has no CALALIGN files, or two share a start.
+    """
+    rows = []
+    for path in sorted(Path(folder).glob("pcadD*align*.fits")):
+        with fits.open(path) as hdus:
+            rows.append(
+                {"path": path, "start": str(hdus["CALALIGN"].header["CVSD0001"])}
+            )
+    if not rows:
+        raise ValueError(f"no CALALIGN files in {folder}")
+    rows.sort(key=lambda row: CxoTime(row["start"]).secs)
+    starts = [row["start"] for row in rows]
+    if len(set(starts)) != len(starts):
+        raise ValueError(f"two CALALIGN files in {folder} share a start")
+    table = Table({"path": np.array([row["path"] for row in rows], dtype=object)})
+    table["start"] = starts
+    return table
+
+
+def file_plan(epochs: Table, quarterly_from: str, last_quarter: str) -> Table:
+    """Every file of the set: its start and stop, quarter, shipped template, and where its matrices come from.
+
+    Starts are the shipped epochs' up to ``quarterly_from`` and every calendar
+    quarter's first day after the first epoch, through ``last_quarter``. The
+    template is the shipped file in force at the start; ``matrix`` is
+    ``shipped`` before ``quarterly_from`` and ``quarterly`` from it. The last
+    file has no stop.
+    """
+    quarterly_secs = CxoTime(quarterly_from).secs
+    first_secs = CxoTime(str(epochs["start"][0])).secs
+    starts = {
+        str(start): CxoTime(str(start)).secs
+        for start in epochs["start"]
+        if CxoTime(str(start)).secs <= quarterly_secs
+    }
+    for index in range(
+        int(quarter_index(CxoTime(first_secs))[0]) + 1, label_index(last_quarter) + 1
+    ):
+        start = f"{quarter_start(index)}T00:00:00"
+        starts[start] = CxoTime(start).secs
+    ordered = sorted(starts, key=starts.get)
+    epoch_secs = np.array([CxoTime(str(start)).secs for start in epochs["start"]])
+    rows = []
+    for position, start in enumerate(ordered):
+        secs = starts[start]
+        in_force = int(np.flatnonzero(epoch_secs <= secs)[-1])
+        rows.append(
+            {
+                "file": f"pcadD{start[:10]}align{VERSION}.fits",
+                "start": start,
+                "stop": ordered[position + 1] if position + 1 < len(ordered) else "",
+                "quarter": quarter_label(int(quarter_index(CxoTime(secs))[0])),
+                "matrix": "quarterly" if secs >= quarterly_secs else "shipped",
+            }
+        )
+        rows[-1]["template"] = epochs["path"][in_force]
+    table = Table(
+        rows=[{key: row[key] for key in row if key != "template"} for row in rows]
+    )
+    table["template"] = np.array([row["template"] for row in rows], dtype=object)
+    if len(set(table["file"])) != len(table):
+        raise ValueError("two files of the set would share a name")
+    return table
+
+
+def perifidcorr_row(
+    periscope: dict, coefficients: dict, sigmas: dict, reference: Table.Row | dict
+) -> dict:
+    """PERIFIDCORR's one row: the periscope coefficients, then the gradient term for the reference row's quarter.
+
+    ``coefficients`` are c (deg per K) by axis and gradient, ``sigmas`` (K) by
+    gradient; the row stores k = c x s. ``reference`` is the quarter's row of
+    the reference table.
+    """
+    row = {name: periscope[name] for name in PERISCOPE_COLUMNS}
+    for (axis_name, name), column in GRADIENT_COLUMNS.items():
+        row[column] = float(coefficients[axis_name][name]) * float(sigmas[name])
+    for name in GRADIENT_MSIDS:
+        row[f"SIG_{name}"] = float(sigmas[name])
+    for name in GRADIENT_MSIDS:
+        row[f"REF_{name}"] = float(reference[name])
+    row["REF_QTR"] = str(reference["quarter"])
+    row["REF_FROM"] = str(reference["from_quarter"])
+    return row
+
+
+def term_from_perifidcorr(row, gradients: dict) -> tuple[float, float]:
+    """The gradient term (deg) from a PERIFIDCORR row, as aca_corr_fid would compute it: (term_y, term_z).
+
+    ``gradients``: the observation's mean OOBAGRD3 and OOBAGRD6 (K).
+    """
+    terms = []
+    for axis_name in ("dy", "dz"):
+        terms.append(
+            sum(
+                float(row[GRADIENT_COLUMNS[(axis_name, name)]])
+                * (float(gradients[name]) - float(row[f"REF_{name}"]))
+                / float(row[f"SIG_{name}"])
+                for name in GRADIENT_MSIDS
+            )
+        )
+    return terms[0], terms[1]
+
+
+def perifidcorr_hdu(template: fits.BinTableHDU, row: dict) -> fits.BinTableHDU:
+    """The new PERIFIDCORR extension: the template's keywords, the periscope columns as shipped, then the new ones."""
+    columns = [
+        fits.Column(
+            name=name,
+            format=template.columns[name].format,
+            unit="deg/K",
+            array=np.array([row[name]], template.data[name].dtype),
+        )
+        for name in PERISCOPE_COLUMNS
+    ]
+    columns += [
+        fits.Column(name=column, format="D", unit="deg", array=np.array([row[column]]))
+        for column in GRADIENT_COLUMNS.values()
+    ]
+    columns += [
+        fits.Column(
+            name=f"{prefix}_{name}",
+            format="D",
+            unit="K",
+            array=np.array([row[f"{prefix}_{name}"]]),
+        )
+        for prefix in ("SIG", "REF")
+        for name in GRADIENT_MSIDS
+    ]
+    columns += [
+        fits.Column(name=name, format="8A", array=np.array([row[name]]))
+        for name in ("REF_QTR", "REF_FROM")
+    ]
+    hdu = fits.BinTableHDU.from_columns(columns, name="PERIFIDCORR")
+    structural = (
+        "XTENSION",
+        "BITPIX",
+        "NAXIS",
+        "PCOUNT",
+        "GCOUNT",
+        "TFIELDS",
+        "EXTNAME",
+        "CHECKSUM",
+        "DATASUM",
+    )
+    for card in template.header.cards:
+        keyword = card.keyword
+        if (
+            keyword.startswith(("TTYPE", "TFORM", "TUNIT", "TDIM", "NAXIS"))
+            or keyword in structural
+        ):
+            continue
+        if keyword == "HISTORY":
+            hdu.header.add_history(card.value)
+        elif keyword == "COMMENT":
+            hdu.header.add_comment(card.value)
+        else:
+            hdu.header[keyword] = (card.value, card.comment)
+    return hdu
+
+
+def reference_for(references: Table, quarter: str) -> Table.Row:
+    """The reference table's row for ``quarter``.
+
+    Raises
+    ------
+    ValueError
+        If the table has no row for it.
+    """
+    rows = np.flatnonzero(np.asarray(references["quarter"]).astype(str) == quarter)
+    if len(rows) == 0:
+        raise ValueError(f"the reference table has no row for {quarter}")
+    return references[int(rows[0])]
+
+
+def quarterly_offsets(quarterly: Table, quarter: str) -> dict[str, tuple[float, float]]:
+    """Each detector's quarterly dy and dz (arcsec) for ``quarter``, from a table like data/calalign_mock_n0011.ecsv.
+
+    Raises
+    ------
+    ValueError
+        If the table has no matrices for the quarter.
+    """
+    quarters = [
+        quarter_label(int(quarter_index(str(start))[0])) for start in quarterly["start"]
+    ]
+    rows = [
+        row for row, label in zip(quarterly, quarters, strict=True) if label == quarter
+    ]
+    if not rows:
+        raise ValueError(f"no quarterly matrices for {quarter}")
+    return {
+        str(row["detector"]).strip(): (float(row["dy"]), float(row["dz"]))
+        for row in rows
+    }
+
+
+def build_file(
+    plan_row: Table.Row,
+    coefficients: dict,
+    sigmas: dict,
+    references: Table,
+    quarterly: Table,
+    made: str,
+) -> fits.HDUList:
+    """One file of the set, from its shipped template: its matrices, its PERIFIDCORR, its headers.
+
+    Returns the template opened from disk and changed in memory; write it, then
+    close it. Opened that way, every extension the file set doesn't change is
+    written back byte for byte (astropy would otherwise re-pad the shipped
+    space-padded strings with nulls), and quarterly matrices go into the raw
+    records, so only their own bytes change. ``made`` (ISO) goes into DATE.
+
+    Raises
+    ------
+    ValueError
+        If the quarter has no reference row, or no quarterly matrices where it needs them.
+    """
+    quarter = str(plan_row["quarter"])
+    reference = reference_for(references, quarter)
+    start, stop = str(plan_row["start"]), str(plan_row["stop"])
+    hdus = fits.open(plan_row["template"])
+    basis = reference["basis"] if "basis" in reference.colnames else "matched"
+    history = [  # each line short of FITS's 72 characters
+        f"{VERSION}: from {start} to {stop or 'later'}",
+        f"quarter {quarter}; template {Path(plan_row['template']).name}",
+        f"PERIFIDCORR: gradient term; references from {reference['from_quarter']} ({basis})",
+    ]
+    if plan_row["matrix"] == "quarterly":
+        offsets = quarterly_offsets(quarterly, quarter)
+        raw = hdus["CALALIGN"].data.view(np.ndarray)  # records as stored
+        for position, detector in enumerate(raw["INSTR_ID"]):
+            dy, dz = offsets[bytes(detector).decode().strip()]
+            roll = misalign_offsets(np.asarray(raw["ACA_MISALIGN"][position]))[2]
+            raw["ACA_MISALIGN"][position] = misalign_matrix(dy, dz, roll)
+        history.append(f"ACA_MISALIGN: quarterly matrices for {quarter}")
+    periscope = {name: hdus["PERIFIDCORR"].data[name][0] for name in PERISCOPE_COLUMNS}
+    row = perifidcorr_row(periscope, coefficients, sigmas, reference)
+    hdus[hdus.index_of("PERIFIDCORR")] = perifidcorr_hdu(hdus["PERIFIDCORR"], row)
+    start_secs = CxoTime(start).secs
+    with warnings.catch_warnings():  # 2050 is past the leap-second table
+        warnings.simplefilter("ignore")
+        stop_secs = CxoTime(stop or OPEN_STOP).secs
+    for hdu in hdus:
+        header = hdu.header
+        if "CVSD0001" in header or hdu.name == "CALALIGN":
+            header["CVSD0001"] = start
+            header["CVST0001"] = start[11:19]
+        if "TSTART" in header:
+            header["TSTART"] = start_secs
+        if "TSTOP" in header:
+            header["TSTOP"] = stop_secs
+        if "DATE" in header or hdu.name == "CALALIGN":
+            header["DATE"] = made
+    for line in history:
+        hdus["CALALIGN"].header.add_history(line)
+    return hdus
+
+
+def write_file_set(
+    shipped_folder: str | Path,
+    out_dir: str | Path,
+    coefficients: dict,
+    sigmas: dict,
+    references: Table,
+    quarterly: Table,
+    quarterly_from: str = QUARTERLY_FROM,
+    made: str | None = None,
+) -> Table:
+    """Write every file of the set to ``out_dir``, with ``manifest.ecsv``; return the manifest.
+
+    The set runs through the reference table's last quarter. ``out_dir`` is
+    created; files already there are replaced.
+    """
+    made = made or CxoTime.now().isot[:19]
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    plan = file_plan(
+        shipped_epochs(shipped_folder), quarterly_from, str(references["quarter"][-1])
+    )
+    for plan_row in plan:
+        with build_file(
+            plan_row, coefficients, sigmas, references, quarterly, made
+        ) as hdus:
+            # checksums as written: astropy may still tidy the shipped headers on the way out
+            hdus.writeto(out_dir / plan_row["file"], overwrite=True, checksum=True)
+    manifest = Table(plan["file", "start", "stop", "quarter", "matrix"])
+    manifest["template"] = [Path(path).name for path in plan["template"]]
+    for column in ("from_quarter", *GRADIENT_MSIDS):
+        manifest[f"reference {column}"] = [
+            reference_for(references, quarter)[column] for quarter in plan["quarter"]
+        ]
+    manifest.meta.update(
+        {
+            "description": "CALALIGN files with the gradient term in PERIFIDCORR, one per calendar quarter"
+            " (astrometry_corr_gradient.caldb_files)",
+            "made": made,
+            "shipped": str(shipped_folder),
+            "quarterly_from": quarterly_from,
+            "version": VERSION,
+        }
+    )
+    manifest.write(out_dir / "manifest.ecsv", format="ascii.ecsv", overwrite=True)
+    return manifest

@@ -1,0 +1,344 @@
+"""Tests for astrometry_corr_gradient.caldb_files: the CALALIGN files with the gradient term in PERIFIDCORR.
+
+Three small made-up shipped CALALIGN files (2020-01-01, 2020-07-02 12:00 and
+2021-07-02 12:00) stand in for the CALDB, with a made-up quarterly matrix table
+and reference table; the term itself is checked against the module's own
+numbers.
+"""
+
+import warnings
+
+import numpy as np
+import pytest
+from astropy.io import fits
+from astropy.table import Table
+from cxotime import CxoTime
+
+from astrometry_corr_gradient import gradient_term
+from astrometry_corr_gradient.caldb_files import (
+    GRADIENT_COLUMNS,
+    build_file,
+    file_plan,
+    misalign_matrix,
+    misalign_offsets,
+    perifidcorr_row,
+    shipped_epochs,
+    term_from_perifidcorr,
+    write_file_set,
+)
+
+DETECTORS = ("ACIS-S", "ACIS-I", "HRC-S", "HRC-I")
+PERISCOPE = {
+    "PERI_Y_OOBAGRD3": 6.981457e-04,
+    "PERI_Y_OOBAGRD6": -1.670092e-03,
+    "PERI_Z_OOBAGRD3": 9.515783e-05,
+    "PERI_Z_OOBAGRD6": -2.790848e-03,
+}
+SHIPPED_STARTS = ("2020-01-01T00:00:00", "2020-07-02T12:00:00", "2021-07-02T12:00:00")
+QUARTERLY_FROM = "2021-07-02T12:00:00"
+COEFFICIENTS = {
+    "dy": {"OOBAGRD3": 4.0e-4, "OOBAGRD6": -3.0e-3},
+    "dz": {"OOBAGRD3": 1.0e-4, "OOBAGRD6": -4.0e-3},
+}
+SIGMAS = {"OOBAGRD3": 0.17, "OOBAGRD6": 0.014}
+
+
+def shipped_offsets(number: int, detector: str) -> tuple[float, float, float]:
+    """dy, dz (arcsec) and roll (deg) of shipped file ``number``'s matrix for a detector."""
+    position = DETECTORS.index(detector)
+    return (
+        80.0 + number + position,
+        50.0 - number + 0.5 * position,
+        0.01 * (position + 1),
+    )
+
+
+def write_shipped(path, number: int, start: str) -> None:
+    """A minimal shipped CALALIGN file: CALALIGN (lookup key ALIGN) and PERIFIDCORR."""
+    matrices = np.array(
+        [misalign_matrix(*shipped_offsets(number, detector)) for detector in DETECTORS]
+    )
+    calalign = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(name="INSTR_ID", format="9A", array=np.array(DETECTORS)),
+            fits.Column(name="ACA_MISALIGN", format="9D", dim="(3,3)", array=matrices),
+        ],
+        name="CALALIGN",
+    )
+    calalign.header["CVSD0001"] = start
+    calalign.header["CVST0001"] = start[11:]
+    calalign.header["CCNM0001"] = "ALIGN"
+    calalign.header["TSTART"] = CxoTime(start).secs
+    calalign.header["TSTOP"] = CxoTime(start).secs + 1.0e7
+    peri = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(name=name, format="E", array=np.array([value], np.float32))
+            for name, value in PERISCOPE.items()
+        ],
+        name="PERIFIDCORR",
+    )
+    peri.header["CVSD0001"] = start
+    fits.HDUList([fits.PrimaryHDU(), calalign, peri]).writeto(path)
+
+
+@pytest.fixture
+def shipped_dir(tmp_path):
+    folder = tmp_path / "shipped"
+    folder.mkdir()
+    for number, start in enumerate(SHIPPED_STARTS):
+        write_shipped(folder / f"pcadD{start[:10]}alignN0010.fits", number, start)
+    return folder
+
+
+def quarterly_table() -> Table:
+    """Quarterly matrices (dy, dz in arcsec) for 2021Q3 to 2022Q1, as data/calalign_mock_n0011.ecsv holds them."""
+    rows = []
+    for number, (start, stop) in enumerate(
+        [
+            ("2021-07-02", "2021-10-01"),
+            ("2021-10-01", "2022-01-01"),
+            ("2022-01-01", "2050:001:00:00:00.00"),
+        ]
+    ):
+        for position, detector in enumerate(DETECTORS):
+            rows.append(
+                {
+                    "detector": detector,
+                    "start": start,
+                    "stop": stop,
+                    "dy": 85.0 + 0.1 * number + position,
+                    "dz": 51.0 - 0.2 * number + position,
+                }
+            )
+    return Table(rows=rows)
+
+
+def reference_rows() -> Table:
+    """References for 2020Q1 to 2022Q1; 2022Q1 lags (from 2021Q4)."""
+    labels = [f"{year}Q{quarter}" for year in (2020, 2021) for quarter in (1, 2, 3, 4)]
+    labels.append("2022Q1")
+    return Table(
+        {
+            "quarter": labels,
+            "start": [
+                f"{label[:4]}-{3 * (int(label[-1]) - 1) + 1:02d}-01" for label in labels
+            ],
+            "from_quarter": labels[:-1] + ["2021Q4"],
+            "observations": [50] * len(labels),
+            "OOBAGRD3": -0.1 * np.arange(len(labels)),
+            "OOBAGRD6": 0.10 + 0.001 * np.arange(len(labels)),
+            "basis": ["matched"] * len(labels),
+        }
+    )
+
+
+def test_misalign_matrix_and_offsets_round_trip():
+    matrix = misalign_matrix(85.25, 50.5, 0.02)
+    assert misalign_offsets(matrix) == pytest.approx((85.25, 50.5, 0.02), abs=1e-9)
+    assert matrix @ matrix.T == pytest.approx(np.eye(3), abs=1e-12)  # a rotation
+
+
+def test_shipped_epochs_read_each_files_start(shipped_dir):
+    epochs = shipped_epochs(shipped_dir)
+    assert list(epochs["start"]) == list(SHIPPED_STARTS)
+    assert [path.name for path in epochs["path"]] == [
+        "pcadD2020-01-01alignN0010.fits",
+        "pcadD2020-07-02alignN0010.fits",
+        "pcadD2021-07-02alignN0010.fits",
+    ]
+
+
+def test_file_plan_splits_every_shipped_epoch_at_the_quarters(shipped_dir):
+    plan = file_plan(shipped_epochs(shipped_dir), QUARTERLY_FROM, last_quarter="2022Q1")
+    assert list(plan["start"]) == [
+        "2020-01-01T00:00:00",
+        "2020-04-01T00:00:00",
+        "2020-07-01T00:00:00",
+        "2020-07-02T12:00:00",  # a shipped epoch starts inside the quarter
+        "2020-10-01T00:00:00",
+        "2021-01-01T00:00:00",
+        "2021-04-01T00:00:00",
+        "2021-07-01T00:00:00",
+        "2021-07-02T12:00:00",  # the quarterly matrices start
+        "2021-10-01T00:00:00",
+        "2022-01-01T00:00:00",
+    ]
+    assert list(plan["stop"][:-1]) == list(plan["start"][1:])
+    assert plan["stop"][-1] == ""  # the last file stays in force
+    assert list(plan["quarter"][:4]) == ["2020Q1", "2020Q2", "2020Q3", "2020Q3"]
+    # the shipped file in force at each start
+    assert [path.name[5:15] for path in plan["template"]] == ["2020-01-01"] * 3 + [
+        "2020-07-02"
+    ] * 5 + ["2021-07-02"] * 3
+    assert list(plan["matrix"]) == ["shipped"] * 8 + ["quarterly"] * 3
+    assert list(plan["file"][:2]) == [
+        "pcadD2020-01-01alignN0011.fits",
+        "pcadD2020-04-01alignN0011.fits",
+    ]
+
+
+def test_perifidcorr_row_is_the_normalized_term_and_the_quarters_references():
+    references = reference_rows()
+    row = perifidcorr_row(PERISCOPE, COEFFICIENTS, SIGMAS, references[2])
+    assert row["GRAD_Y_OOBAGRD3"] == pytest.approx(4.0e-4 * 0.17)  # k = c x s, deg
+    assert row["GRAD_Z_OOBAGRD6"] == pytest.approx(-4.0e-3 * 0.014)
+    assert row["SIG_OOBAGRD3"] == 0.17
+    assert row["REF_OOBAGRD3"] == pytest.approx(-0.2)
+    assert row["REF_QTR"] == "2020Q3"
+    assert row["REF_FROM"] == "2020Q3"
+    assert row["PERI_Y_OOBAGRD3"] == PERISCOPE["PERI_Y_OOBAGRD3"]
+
+
+def test_term_from_perifidcorr_reproduces_the_modules_test_vectors():
+    references = gradient_term.reference_table()
+    for vector in gradient_term.vector_table():
+        if vector["no_term"] != "-":
+            continue
+        quarter = gradient_term.quarter_index(vector["date"])[0]
+        row_number = [
+            gradient_term.label_index(label) for label in references["quarter"]
+        ].index(quarter)
+        row = perifidcorr_row(
+            PERISCOPE,
+            gradient_term.COEFFICIENTS,
+            gradient_term.SIGMAS,
+            references[row_number],
+        )
+        gradients = {name: float(vector[name]) for name in gradient_term.GRADIENT_MSIDS}
+        term_y, term_z = term_from_perifidcorr(row, gradients)
+        assert term_y == pytest.approx(float(vector["dy"]), abs=1e-9)
+        assert term_z == pytest.approx(float(vector["dz"]), abs=1e-9)
+
+
+def test_built_file_keeps_the_shipped_matrix_and_carries_the_term(shipped_dir):
+    plan = file_plan(shipped_epochs(shipped_dir), QUARTERLY_FROM, last_quarter="2022Q1")
+    hdus = build_file(
+        plan[
+            2
+        ],  # 2020-07-01 to 2020-07-02 12:00: the 2020-01-01 matrix, 2020Q3's references
+        COEFFICIENTS,
+        SIGMAS,
+        reference_rows(),
+        quarterly_table(),
+        made="2026-12-02T12:00:00",
+    )
+    with fits.open(shipped_dir / "pcadD2020-01-01alignN0010.fits") as shipped:
+        assert np.array_equal(
+            hdus["CALALIGN"].data["ACA_MISALIGN"],
+            shipped["CALALIGN"].data["ACA_MISALIGN"],
+        )
+    peri = hdus["PERIFIDCORR"]
+    assert len(peri.data) == 1
+    assert peri.data["REF_QTR"][0] == "2020Q3"
+    assert peri.data["REF_OOBAGRD3"][0] == pytest.approx(-0.2)
+    assert peri.data["PERI_Y_OOBAGRD3"][0] == pytest.approx(
+        PERISCOPE["PERI_Y_OOBAGRD3"]
+    )
+    units = dict(zip(peri.columns.names, peri.columns.units, strict=True))
+    assert units["PERI_Y_OOBAGRD3"] == "deg/K"
+    assert units["GRAD_Y_OOBAGRD3"] == "deg"
+    assert units["SIG_OOBAGRD3"] == units["REF_OOBAGRD3"] == "K"
+    for hdu in (hdus["CALALIGN"], peri):
+        assert hdu.header["CVSD0001"] == "2020-07-01T00:00:00"
+    assert hdus["CALALIGN"].header["CVST0001"] == "00:00:00"
+    assert hdus["CALALIGN"].header["TSTART"] == pytest.approx(
+        CxoTime("2020-07-01T00:00:00").secs
+    )
+    assert hdus["CALALIGN"].header["TSTOP"] == pytest.approx(
+        CxoTime("2020-07-02T12:00:00").secs
+    )
+    assert hdus["CALALIGN"].header["CCNM0001"] == "ALIGN"
+    assert any("2020Q3" in str(line) for line in hdus["CALALIGN"].header["HISTORY"])
+
+
+def test_quarterly_file_has_the_quarters_offsets_and_the_shipped_roll(shipped_dir):
+    plan = file_plan(shipped_epochs(shipped_dir), QUARTERLY_FROM, last_quarter="2022Q1")
+    hdus = build_file(
+        plan[9],  # 2021Q4
+        COEFFICIENTS,
+        SIGMAS,
+        reference_rows(),
+        quarterly_table(),
+        made="2026-12-02T12:00:00",
+    )
+    data = hdus["CALALIGN"].data
+    for detector, matrix in zip(data["INSTR_ID"], data["ACA_MISALIGN"], strict=True):
+        position = DETECTORS.index(detector.strip())
+        dy, dz, roll = misalign_offsets(np.asarray(matrix))
+        assert dy == pytest.approx(85.1 + position, abs=1e-9)
+        assert dz == pytest.approx(50.8 + position, abs=1e-9)
+        assert roll == pytest.approx(shipped_offsets(2, detector.strip())[2], abs=1e-9)
+
+
+def test_write_file_set_writes_every_file_with_good_checksums(shipped_dir, tmp_path):
+    out_dir = tmp_path / "out"
+    manifest = write_file_set(
+        shipped_dir,
+        out_dir,
+        COEFFICIENTS,
+        SIGMAS,
+        reference_rows(),
+        quarterly_table(),
+        QUARTERLY_FROM,
+        made="2026-12-02T12:00:00",
+    )
+    assert len(manifest) == 11
+    assert sorted(path.name for path in out_dir.glob("*.fits")) == sorted(
+        manifest["file"]
+    )
+    assert (out_dir / "manifest.ecsv").exists()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # a bad checksum warns
+        with fits.open(out_dir / manifest["file"][-1], checksum=True) as hdus:
+            assert hdus["PERIFIDCORR"].data["REF_FROM"][0] == "2021Q4"  # 2022Q1 lags
+            assert hdus["CALALIGN"].header["CVSD0001"] == "2022-01-01T00:00:00"
+
+
+def test_build_file_refuses_a_quarter_without_references(shipped_dir):
+    plan = file_plan(shipped_epochs(shipped_dir), QUARTERLY_FROM, last_quarter="2022Q1")
+    with pytest.raises(ValueError, match="2020Q1"):
+        build_file(
+            plan[0],
+            COEFFICIENTS,
+            SIGMAS,
+            reference_rows()[1:],
+            quarterly_table(),
+            made="2026-12-02T12:00:00",
+        )
+
+
+def test_gradient_columns_name_each_axis_and_gradient():
+    assert GRADIENT_COLUMNS == {
+        ("dy", "OOBAGRD3"): "GRAD_Y_OOBAGRD3",
+        ("dy", "OOBAGRD6"): "GRAD_Y_OOBAGRD6",
+        ("dz", "OOBAGRD3"): "GRAD_Z_OOBAGRD3",
+        ("dz", "OOBAGRD6"): "GRAD_Z_OOBAGRD6",
+    }
+
+
+def extension_bytes(path, name: str) -> bytes:
+    """An extension's data as stored in the file."""
+    with fits.open(path) as hdus:
+        offset, size = hdus[name]._data_offset, hdus[name]._data_size
+    with open(path, "rb") as handle:
+        handle.seek(offset)
+        return handle.read(size)
+
+
+def test_write_file_set_leaves_the_shipped_tables_byte_for_byte(shipped_dir, tmp_path):
+    out_dir = tmp_path / "out"
+    manifest = write_file_set(
+        shipped_dir,
+        out_dir,
+        COEFFICIENTS,
+        SIGMAS,
+        reference_rows(),
+        quarterly_table(),
+        QUARTERLY_FROM,
+        made="2026-12-02T12:00:00",
+    )
+    for row in manifest:
+        if row["matrix"] == "shipped":
+            assert extension_bytes(
+                out_dir / row["file"], "CALALIGN"
+            ) == extension_bytes(shipped_dir / row["template"], "CALALIGN")
