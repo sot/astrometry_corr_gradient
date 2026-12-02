@@ -59,6 +59,30 @@ def test_quarter_index_reads_iso_year_day_and_time():
     assert quarter_index(Time("2024-10-01T00:00:00")).tolist() == [QUARTER_2024Q3 + 1]
 
 
+def test_quarter_index_keeps_a_quarters_first_instant_after_a_seconds_round_trip():
+    # 2002-07-01 00:00:00 comes back from CXC seconds as 2002-06-30 23:59:59.999999985
+    indexes = list(range(1999 * 4 + 2, 2027 * 4))  # 1999Q3 to 2026Q4
+    starts = Time(
+        [f"{quarter_start(index)}T00:00:00" for index in indexes], scale="utc"
+    )
+    assert quarter_index(Time(starts.cxcsec, format="cxcsec")).tolist() == indexes
+
+
+def test_quarter_index_still_puts_a_time_just_before_a_quarter_in_the_one_before():
+    assert quarter_index(Time("2024-06-30T23:59:59.99")).tolist() == [
+        QUARTER_2024Q3 - 1
+    ]
+    assert quarter_index("2005-12-31T23:59:60.5").tolist() == [
+        2005 * 4 + 3
+    ]  # leap second
+
+
+def test_quarter_index_leaves_the_callers_time_alone():
+    times = Time(["2024-07-01T00:00:00"], scale="utc", precision=6)
+    quarter_index(times)
+    assert times.precision == 6
+
+
 def test_gradient_term_by_hand():
     term = gradient_term(
         ["2024-08-01 00:00:00"],

@@ -7,6 +7,7 @@ numbers.
 """
 
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -174,6 +175,22 @@ def test_file_plan_splits_every_shipped_epoch_at_the_quarters(shipped_dir):
     assert list(plan["file"][:2]) == [
         "pcadD2020-01-01alignN0011.fits",
         "pcadD2020-04-01alignN0011.fits",
+    ]
+
+
+def test_file_plan_gives_each_file_the_quarter_its_start_names():
+    # quarter starts 2002-07 to 2006-07 used to come back from CXC seconds a few
+    # nanoseconds early, in the quarter before
+    epochs = Table(
+        {
+            "path": np.array([Path("pcadD2002-01-01alignN0008.fits")], dtype=object),
+            "start": ["2002-01-01T00:00:00"],
+        }
+    )
+    plan = file_plan(epochs, QUARTERLY_FROM, last_quarter="2008Q1")
+    assert len(plan) == 25
+    assert list(plan["quarter"]) == [
+        f"{start[:4]}Q{(int(start[5:7]) - 1) // 3 + 1}" for start in plan["start"]
     ]
 
 

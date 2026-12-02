@@ -120,10 +120,12 @@ def quarter_index(times) -> np.ndarray:
     """
     if not isinstance(times, Time):
         times = Time(np.atleast_1d(np.asarray(times, dtype=str)), scale="utc")
-    calendar = times.utc.ymdhms
-    years = np.atleast_1d(calendar["year"]).astype(int)
-    months = np.atleast_1d(calendar["month"]).astype(int)
-    return years * 4 + (months - 1) // 3
+    # The calendar comes from ISO stamps rounded to the millisecond: a quarter's first
+    # instant that has been through CXC seconds can come back a few nanoseconds early
+    # (2002-07-01 00:00:00 as 2002-06-30 23:59:59.999999985), in the quarter before.
+    stamps = np.atleast_1d(Time(times, precision=3, copy=True).utc.isot)
+    year_months = np.char.replace(stamps.astype("U7"), "-", "").astype(int)
+    return (year_months // 100) * 4 + (year_months % 100 - 1) // 3
 
 
 def label_index(label: str) -> int:
