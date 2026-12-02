@@ -59,10 +59,10 @@ the tables give the same percentiles of |dz| and |dy|.
   2021Q3's dz median is 0.005": two of its sources are on 2021-07-01, before
   the first mock matrix, so they keep today's CALDB.
 - **The term helps in every period.** dr r68 / r90 drops from 0.353" / 0.586"
-  to 0.290" / 0.480" before 2021-07-02, and from 0.585" / 0.861" to 0.385" /
+  to 0.289" / 0.481" before 2021-07-02, and from 0.585" / 0.861" to 0.385" /
   0.621" since.
-- **The plan beats lagging throughout since 2021-07-02**, by 0.049" in r68 and
-  0.079" in r90. Before 2021-07-02 they tie.
+- **The plan beats lagging throughout since 2021-07-02**, by 0.048" in r68 and
+  0.079" in r90. Before 2021-07-02 they are within 0.012", a tie in practice.
 - **The biggest difference between the plan and lagging is Safe Mode #10, in
   late 2022.** Lagging spikes there; the plan doesn't.
 """
@@ -137,6 +137,8 @@ assert coefficients == gradient_term.COEFFICIENTS
 assert sigmas == gradient_term.SIGMAS
 embedded = gradient_term.reference_table()
 assert list(embedded["quarter"]) == list(references["quarter"])
+assert list(embedded["start"]) == list(references["start"])
+assert list(embedded["stop"]) == list(references["stop"])
 assert list(embedded["from_quarter"]) == list(references["from_quarter"])
 for name in gradient_term.GRADIENT_MSIDS:
     assert np.allclose(embedded[name], references[name], rtol=0, atol=1e-9)
@@ -247,11 +249,13 @@ print(
 )
 
 _, first_rows = np.unique(np.asarray(inputs["obsid"]), return_index=True)
+spans = gradient_term.reference_table()  # the module's spans, for both schemes
 lagging_table = calibration.quarter_references(
-    quarters[first_rows],
+    calibration.span_quarter_index(dates, spans)[first_rows],
     {name: column[first_rows] for name, column in gradients.items()},
     last_complete_quarter=last_complete,
     lagging_from=int(quarters.min()),
+    spans=spans,
 )
 for name in gradient_term.GRADIENT_MSIDS:
     lagging_table[name] = np.round(lagging_table[name], 5)

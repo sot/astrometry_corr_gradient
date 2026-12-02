@@ -4,7 +4,8 @@ The calibration set, gradient_term_calibration_set.ecsv, is made by
 gradient_term_calibration.ipynb from the astromon database.
 
 The coefficients (fit within calendar quarters on every matched source), the
-reference table (one row per calendar quarter, from one value per observation)
+reference table (one row per calendar quarter, over its span: the quarter, or
+up to an N0009 or N0010 CALALIGN start next to it; one value per observation)
 and the test vectors, all made with the module's own functions, replace
 everything after the module's data marker. Run it after a new export, from
 anywhere:
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 from astropy.table import Table, vstack
+from cxotime import CxoTime
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # this checkout's package, before any installed copy
@@ -48,7 +50,8 @@ def with_early_references(references: Table, early: Table) -> Table:
     Raises
     ------
     ValueError
-        If the early rows and the calibration's leave a quarter out.
+        If the early rows and the calibration's leave a quarter out, or a
+        row's span does not end where the next one's starts.
     """
     first = module.label_index(str(references["quarter"][0]))
     early = Table(
@@ -57,7 +60,12 @@ def with_early_references(references: Table, early: Table) -> Table:
     if len(early) == 0:
         return references
     early = early[
-        "quarter", "start", "from_quarter", "observations", *module.GRADIENT_MSIDS
+        "quarter",
+        "start",
+        "stop",
+        "from_quarter",
+        "observations",
+        *module.GRADIENT_MSIDS,
     ]
     early["basis"] = "dwells"
     combined = vstack([early, references], metadata_conflicts="silent")
@@ -67,6 +75,12 @@ def with_early_references(references: Table, early: Table) -> Table:
             raise ValueError(
                 f"no reference row for {calibration.quarter_label(before + 1)}"
             )
+    for before, after in pairwise(combined):
+        if CxoTime(str(before["stop"])).secs != CxoTime(str(after["start"])).secs:
+            raise ValueError(
+                f"{before['quarter']}'s span ends at {before['stop']},"
+                f" but {after['quarter']}'s starts at {after['start']}"
+            )
     return combined
 
 
@@ -75,6 +89,7 @@ def handoff_data(
     test_quarters: tuple[str, ...] = TEST_QUARTERS,
     lagging_from: str = RELEASE_QUARTER,
     early_references: Table | None = None,
+    epoch_starts=None,
 ) -> tuple[dict, dict, Table, Table]:
     """The coefficients, the sigmas, the reference table and the test vectors, as the module holds them.
 
@@ -87,6 +102,8 @@ def handoff_data(
     (inputs.meta["made"]) was still filling, so it sets no reference.
     ``early_references`` (telemetry only, ``scripts/make_early_references.py``)
     go ahead of the calibration's rows; each row's ``basis`` says which it is.
+    Each row's span comes from ``calibration.reference_spans()`` with
+    ``epoch_starts`` (today's N0009 and N0010 CALALIGN starts by default).
     """
     dates = np.asarray(inputs["date"]).astype(str)
     obsids = np.asarray(inputs["obsid"])
@@ -101,6 +118,7 @@ def handoff_data(
         inputs,
         last_complete_quarter=export_quarter - 1,
         lagging_from=module.label_index(lagging_from),
+        epoch_starts=epoch_starts,
     )
     coefficients = {
         axis_name: {name: significant(k) for name, k in by_gradient.items()}
@@ -163,7 +181,7 @@ def data_block(
         for axis_name, by_gradient in coefficients.items()
     ]
     reference_lines = [
-        f"{row['quarter']},{row['start']},{row['from_quarter']},{row['observations']},"
+        f"{row['quarter']},{row['start']},{row['stop']},{row['from_quarter']},{row['observations']},"
         f"{row['OOBAGRD3']:.5f},{row['OOBAGRD6']:.5f},{row['basis']}"
         for row in references
     ]
@@ -185,12 +203,13 @@ def data_block(
             *[f'    "{name}": {sigmas[name]},' for name in module.GRADIENT_MSIDS],
             "}",
             "",
-            "# observations in each quarter use its row: each gradient's median (K) over from_quarter's",
-            "# observations: its own quarter for history, the previous quarter from the release on.",
+            "# observations from start to stop (UTC) use the row: each gradient's median (K) over from_quarter's",
+            "# span's observations: its own for history, the previous quarter's from the release on. Spans are",
+            "# calendar quarters, but for the boundaries moved to N0009 and N0010 CALALIGN starts.",
             "# basis: matched, over observations with matched sources (the calibration, from 2004); dwells,",
             "# over every kadi dwell, from telemetry alone (before the calibration starts)",
             'REFERENCE_CSV = """\\',
-            "quarter,start,from_quarter,observations,OOBAGRD3,OOBAGRD6,basis",
+            "quarter,start,stop,from_quarter,observations,OOBAGRD3,OOBAGRD6,basis",
             *reference_lines,
             '"""',
             "",

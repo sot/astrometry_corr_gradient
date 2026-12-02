@@ -20,6 +20,7 @@ from astrometry_corr_gradient.gradient_term import (
     gradient_term,
     label_index,
     quarter_index,
+    reference_rows,
     reference_table,
     shift_fid_centroids,
     vector_table,
@@ -34,7 +35,8 @@ def one_row_table() -> Table:
         rows=[
             {
                 "quarter": "2024Q3",
-                "start": "2024-07-01",
+                "start": "2024-07-01T00:00:00",
+                "stop": "2024-10-01T00:00:00",
                 "from_quarter": "2024Q2",
                 "observations": 50,
                 "OOBAGRD3": 0.1,
@@ -47,6 +49,50 @@ def one_row_table() -> Table:
 HAND_COEFFICIENTS = {  # deg per K
     "dz": {"OOBAGRD3": 4e-4, "OOBAGRD6": -2e-3},
     "dy": {"OOBAGRD3": 3e-4, "OOBAGRD6": 0.0},
+}
+
+
+def two_span_table() -> Table:
+    """2024Q2 and 2024Q3, their boundary moved to 2024-07-02 12:00, as a July 2 CALALIGN start moves it."""
+    return Table(
+        rows=[
+            {
+                "quarter": "2024Q2",
+                "start": "2024-04-01T00:00:00",
+                "stop": "2024-07-02T12:00:00",
+                "from_quarter": "2024Q2",
+                "observations": 50,
+                "OOBAGRD3": 0.2,
+                "OOBAGRD6": 0.05,
+            },
+            {
+                "quarter": "2024Q3",
+                "start": "2024-07-02T12:00:00",
+                "stop": "2024-10-01T00:00:00",
+                "from_quarter": "2024Q3",
+                "observations": 50,
+                "OOBAGRD3": 0.1,
+                "OOBAGRD6": 0.05,
+            },
+        ]
+    )
+
+
+# the current CALDB's N0009 and N0010 starts that fall inside a quarter, each now a row's start
+EMBEDDED_MOVED_STARTS = {
+    "2003Q3": "2003-06-09T00:00:00",
+    "2007Q1": "2006-12-10T00:00:00",
+    "2012Q4": "2012-09-13T00:00:00",
+    "2013Q1": "2013-01-19T00:00:00",
+    "2013Q3": "2013-07-02T12:00:00",
+    "2014Q3": "2014-07-02T12:00:00",
+    "2015Q3": "2015-07-02T11:59:59",
+    "2016Q3": "2016-07-02T00:00:00",
+    "2017Q3": "2017-07-02T12:00:00",
+    "2018Q3": "2018-07-02T12:00:00",
+    "2019Q3": "2019-07-02T12:00:00",
+    "2020Q3": "2020-07-02T00:00:00",
+    "2021Q3": "2021-07-02T12:00:00",
 }
 
 
@@ -81,6 +127,35 @@ def test_quarter_index_leaves_the_callers_time_alone():
     times = Time(["2024-07-01T00:00:00"], scale="utc", precision=6)
     quarter_index(times)
     assert times.precision == 6
+
+
+def test_reference_rows_take_the_row_whose_span_holds_each_time():
+    times = [
+        "2024-03-31T23:59:59",
+        "2024-04-01T00:00:00",
+        "2024-07-01T06:00:00",  # calendar 2024Q3, but before the moved boundary
+        "2024-07-02T12:00:00",
+        "2024-09-30T23:59:59",
+        "2024-10-01T00:00:00",
+    ]
+    assert reference_rows(times, two_span_table()).tolist() == [-1, 0, 0, 1, 1, -1]
+
+
+def test_reference_rows_read_year_day_strings_and_times():
+    table = two_span_table()
+    assert reference_rows("2024:183:06:00:00", table).tolist() == [0]  # 2024-07-01
+    boundary = Time(Time("2024-07-02T12:00:00").cxcsec, format="cxcsec")
+    assert reference_rows(boundary, table).tolist() == [1]
+
+
+def test_gradient_term_uses_the_row_whose_span_holds_the_time():
+    term = gradient_term(
+        ["2024-07-01T06:00:00", "2024-07-03T00:00:00"],
+        {"OOBAGRD3": 0.3, "OOBAGRD6": 0.05},
+        two_span_table(),
+        HAND_COEFFICIENTS,
+    )
+    assert term["dz"] == pytest.approx([4e-4 * 0.1, 4e-4 * 0.2])
 
 
 def test_gradient_term_by_hand():
@@ -189,7 +264,9 @@ def test_embedded_reference_table_is_consecutive_quarters_in_kelvin():
     table = reference_table()
     indexes = [label_index(label) for label in table["quarter"]]
     assert indexes == list(range(indexes[0], indexes[0] + len(table)))
-    assert list(table["start"]) == [quarter_start(index) for index in indexes]
+    # each row's span ends where the next one's starts; the last ends with its quarter
+    assert list(table["stop"][:-1]) == list(table["start"][1:])
+    assert table["stop"][-1] == f"{quarter_start(indexes[-1] + 1)}T00:00:00"
     sources = [label_index(source) for source in table["from_quarter"]]
     # history uses its own quarter (or an earlier one); the last row, the quarter still filling, lags
     assert all(source <= index for source, index in zip(sources, indexes, strict=True))
@@ -197,6 +274,16 @@ def test_embedded_reference_table_is_consecutive_quarters_in_kelvin():
     for name in GRADIENT_MSIDS:
         assert str(table[name].unit) == "K"
         assert np.all(np.isfinite(table[name]))
+
+
+def test_embedded_spans_are_calendar_quarters_but_at_the_n0009_and_n0010_starts():
+    table = reference_table()
+    moved = {
+        str(row["quarter"]): str(row["start"])
+        for row in table
+        if row["start"] != f"{quarter_start(label_index(row['quarter']))}T00:00:00"
+    }
+    assert moved == EMBEDDED_MOVED_STARTS
 
 
 def test_embedded_coefficients_cover_both_axes_and_gradients():

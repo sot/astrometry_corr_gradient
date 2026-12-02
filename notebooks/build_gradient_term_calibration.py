@@ -216,9 +216,12 @@ markdown_solve = """\
 
 The coefficients use every source with both gradients; the sigmas, those of
 the last 5 years (20 complete quarters). The reference table uses one value per observation, since an observation's
-sources share its gradients. History uses each quarter's own medians; from the
-release quarter on, the previous quarter's. The quarter still filling uses the
-previous quarter's too.
+sources share its gradients. Each row covers its calendar quarter, except that
+a boundary moves to an N0009 or N0010 CALALIGN start inside a quarter
+(`calibration.reference_spans()`); the coefficients and sigmas keep calendar
+quarters. History uses each row's own medians; from the release quarter on,
+the previous quarter's. The quarter still filling uses the previous quarter's
+too.
 """
 
 code_solve = r"""

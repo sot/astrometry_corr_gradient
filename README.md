@@ -44,15 +44,21 @@ quarter.
 - `scripts/make_early_references.py` and
   `astrometry_corr_gradient/data/early_references.ecsv`: the reference rows
   for 1999Q3 to 2003Q4, before the calibration's matched sources start, from
-  telemetry alone (each quarter's median over every kadi dwell's mean).
+  telemetry alone (each row's median over every kadi dwell's mean in its
+  span).
   `update_gradient_term_data.py` puts them ahead of the calibration's rows.
 - `astrometry_corr_gradient/caldb_files.py` and
   `scripts/make_calalign_files.py`: the full set of CALALIGN files with the
-  gradient term, one per calendar quarter, from the shipped files
+  gradient term, one per reference span, from the shipped files
   (`python scripts/make_calalign_files.py ~/caldb/pcad/align OUT_DIR`). Every
-  shipped epoch is split at the quarter boundaries; the shipped matrices stay
-  in force over the same times, and from 2021-07-02 12:00 the quarterly
-  matrices take over. PERIFIDCORR keeps one row: its four periscope
+  shipped epoch is split at the reference rows' boundaries; the shipped
+  matrices stay in force over the same times, and from 2021-07-02 12:00 the
+  quarterly matrices take over. A reference row's span is its calendar
+  quarter, except that a boundary moves to an N0009 or N0010 CALALIGN start
+  inside a quarter (2003-06-09, 2006-12-10, 2012-09-13, 2013-01-19, each July
+  2 from 2013 to 2021), so the days between take the references of the
+  quarter whose matrix they share; the N0008 files of 1999 to 2003 keep the
+  quarters. PERIFIDCORR keeps one row: its four periscope
   coefficients (now with their unit, deg/K) and the term in normalized form
   (GRAD_* in deg per sigma, SIG_* and REF_* in K, REF_QTR, REF_FROM).
   Untouched extensions are written back byte for byte. Nothing is written

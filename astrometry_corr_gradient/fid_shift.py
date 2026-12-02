@@ -141,7 +141,7 @@ def fid_shift(date: str, means: dict[str, float]) -> dict:
     Raises
     ------
     ValueError
-        If the reference table has no row for the date's quarter, or a mean is missing.
+        If no reference row's span holds the date, or a mean is missing.
     """
     shift = gradient_term.fid_centroid_shift(date, means)
     if shift["no_reference"][0]:
@@ -149,13 +149,14 @@ def fid_shift(date: str, means: dict[str, float]) -> dict:
     if shift["no_telemetry"][0]:
         raise ValueError(f"missing gradient means: {means}")
     ang_y_deg, ang_z_deg = float(shift["ang_y_sm"][0]), float(shift["ang_z_sm"][0])
-    quarter = gradient_term.quarter_index(date)[0]
+    references = gradient_term.reference_table()
+    row = int(gradient_term.reference_rows(date, references)[0])
     return {
         "dy_arcsec": ang_y_deg * 3600,
         "dz_arcsec": ang_z_deg * 3600,
         "ang_y_deg": ang_y_deg,
         "ang_z_deg": ang_z_deg,
-        "quarter": f"{quarter // 4}Q{quarter % 4 + 1}",
+        "quarter": str(references["quarter"][row]),
     }
 
 

@@ -27,6 +27,7 @@ from astrometry_corr_gradient.caldb_files import (
     term_from_perifidcorr,
     write_file_set,
 )
+from astrometry_corr_gradient.calibration import reference_spans
 
 DETECTORS = ("ACIS-S", "ACIS-I", "HRC-S", "HRC-I")
 PERISCOPE = {
@@ -114,16 +115,17 @@ def quarterly_table() -> Table:
     return Table(rows=rows)
 
 
-def reference_rows() -> Table:
-    """References for 2020Q1 to 2022Q1; 2022Q1 lags (from 2021Q4)."""
-    labels = [f"{year}Q{quarter}" for year in (2020, 2021) for quarter in (1, 2, 3, 4)]
-    labels.append("2022Q1")
+def made_up_references() -> Table:
+    """References for 2020Q1 to 2022Q1 over calendar quarters; 2022Q1 lags (from 2021Q4)."""
+    spans = reference_spans(
+        gradient_term.label_index("2020Q1"), gradient_term.label_index("2022Q1")
+    )
+    labels = list(spans["quarter"])
     return Table(
         {
             "quarter": labels,
-            "start": [
-                f"{label[:4]}-{3 * (int(label[-1]) - 1) + 1:02d}-01" for label in labels
-            ],
+            "start": spans["start"],
+            "stop": spans["stop"],
             "from_quarter": labels[:-1] + ["2021Q4"],
             "observations": [50] * len(labels),
             "OOBAGRD3": -0.1 * np.arange(len(labels)),
@@ -149,8 +151,21 @@ def test_shipped_epochs_read_each_files_start(shipped_dir):
     ]
 
 
+def moved_references() -> Table:
+    """The same, with 2020Q3 and 2021Q3 starting at the July 2 12:00 CALALIGN starts."""
+    table = made_up_references()
+    for quarter, start in (
+        ("2020Q3", "2020-07-02T12:00:00"),
+        ("2021Q3", "2021-07-02T12:00:00"),
+    ):
+        position = list(table["quarter"]).index(quarter)
+        table["start"][position] = start
+        table["stop"][position - 1] = start
+    return table
+
+
 def test_file_plan_splits_every_shipped_epoch_at_the_quarters(shipped_dir):
-    plan = file_plan(shipped_epochs(shipped_dir), QUARTERLY_FROM, last_quarter="2022Q1")
+    plan = file_plan(shipped_epochs(shipped_dir), made_up_references(), QUARTERLY_FROM)
     assert list(plan["start"]) == [
         "2020-01-01T00:00:00",
         "2020-04-01T00:00:00",
@@ -187,15 +202,51 @@ def test_file_plan_gives_each_file_the_quarter_its_start_names():
             "start": ["2002-01-01T00:00:00"],
         }
     )
-    plan = file_plan(epochs, QUARTERLY_FROM, last_quarter="2008Q1")
+    spans = reference_spans(
+        gradient_term.label_index("2002Q1"), gradient_term.label_index("2008Q1")
+    )
+    plan = file_plan(epochs, spans, QUARTERLY_FROM)
     assert len(plan) == 25
     assert list(plan["quarter"]) == [
         f"{start[:4]}Q{(int(start[5:7]) - 1) // 3 + 1}" for start in plan["start"]
     ]
 
 
+def test_file_plan_follows_the_reference_spans(shipped_dir):
+    # no file from July 1 to the July 2 12:00 start: it is part of 2020Q2's span
+    plan = file_plan(shipped_epochs(shipped_dir), moved_references(), QUARTERLY_FROM)
+    assert list(plan["start"]) == [
+        "2020-01-01T00:00:00",
+        "2020-04-01T00:00:00",
+        "2020-07-02T12:00:00",
+        "2020-10-01T00:00:00",
+        "2021-01-01T00:00:00",
+        "2021-04-01T00:00:00",
+        "2021-07-02T12:00:00",
+        "2021-10-01T00:00:00",
+        "2022-01-01T00:00:00",
+    ]
+    assert list(plan["quarter"]) == [
+        "2020Q1",
+        "2020Q2",
+        "2020Q3",
+        "2020Q4",
+        "2021Q1",
+        "2021Q2",
+        "2021Q3",
+        "2021Q4",
+        "2022Q1",
+    ]
+    assert list(plan["matrix"]) == ["shipped"] * 6 + ["quarterly"] * 3
+
+
+def test_file_plan_refuses_a_file_outside_the_spans(shipped_dir):
+    with pytest.raises(ValueError, match="2020-01-01"):
+        file_plan(shipped_epochs(shipped_dir), made_up_references()[1:], QUARTERLY_FROM)
+
+
 def test_perifidcorr_row_is_the_normalized_term_and_the_quarters_references():
-    references = reference_rows()
+    references = made_up_references()
     row = perifidcorr_row(PERISCOPE, COEFFICIENTS, SIGMAS, references[2])
     assert row["GRAD_Y_OOBAGRD3"] == pytest.approx(4.0e-4 * 0.17)  # k = c x s, deg
     assert row["GRAD_Z_OOBAGRD6"] == pytest.approx(-4.0e-3 * 0.014)
@@ -211,10 +262,7 @@ def test_term_from_perifidcorr_reproduces_the_modules_test_vectors():
     for vector in gradient_term.vector_table():
         if vector["no_term"] != "-":
             continue
-        quarter = gradient_term.quarter_index(vector["date"])[0]
-        row_number = [
-            gradient_term.label_index(label) for label in references["quarter"]
-        ].index(quarter)
+        row_number = int(gradient_term.reference_rows(vector["date"], references)[0])
         row = perifidcorr_row(
             PERISCOPE,
             gradient_term.COEFFICIENTS,
@@ -228,14 +276,14 @@ def test_term_from_perifidcorr_reproduces_the_modules_test_vectors():
 
 
 def test_built_file_keeps_the_shipped_matrix_and_carries_the_term(shipped_dir):
-    plan = file_plan(shipped_epochs(shipped_dir), QUARTERLY_FROM, last_quarter="2022Q1")
+    plan = file_plan(shipped_epochs(shipped_dir), made_up_references(), QUARTERLY_FROM)
     hdus = build_file(
         plan[
             2
         ],  # 2020-07-01 to 2020-07-02 12:00: the 2020-01-01 matrix, 2020Q3's references
         COEFFICIENTS,
         SIGMAS,
-        reference_rows(),
+        made_up_references(),
         quarterly_table(),
         made="2026-12-02T12:00:00",
     )
@@ -269,12 +317,12 @@ def test_built_file_keeps_the_shipped_matrix_and_carries_the_term(shipped_dir):
 
 
 def test_quarterly_file_has_the_quarters_offsets_and_the_shipped_roll(shipped_dir):
-    plan = file_plan(shipped_epochs(shipped_dir), QUARTERLY_FROM, last_quarter="2022Q1")
+    plan = file_plan(shipped_epochs(shipped_dir), made_up_references(), QUARTERLY_FROM)
     hdus = build_file(
         plan[9],  # 2021Q4
         COEFFICIENTS,
         SIGMAS,
-        reference_rows(),
+        made_up_references(),
         quarterly_table(),
         made="2026-12-02T12:00:00",
     )
@@ -294,7 +342,7 @@ def test_write_file_set_writes_every_file_with_good_checksums(shipped_dir, tmp_p
         out_dir,
         COEFFICIENTS,
         SIGMAS,
-        reference_rows(),
+        made_up_references(),
         quarterly_table(),
         QUARTERLY_FROM,
         made="2026-12-02T12:00:00",
@@ -312,13 +360,13 @@ def test_write_file_set_writes_every_file_with_good_checksums(shipped_dir, tmp_p
 
 
 def test_build_file_refuses_a_quarter_without_references(shipped_dir):
-    plan = file_plan(shipped_epochs(shipped_dir), QUARTERLY_FROM, last_quarter="2022Q1")
+    plan = file_plan(shipped_epochs(shipped_dir), made_up_references(), QUARTERLY_FROM)
     with pytest.raises(ValueError, match="2020Q1"):
         build_file(
             plan[0],
             COEFFICIENTS,
             SIGMAS,
-            reference_rows()[1:],
+            made_up_references()[1:],
             quarterly_table(),
             made="2026-12-02T12:00:00",
         )
@@ -349,7 +397,7 @@ def test_write_file_set_leaves_the_shipped_tables_byte_for_byte(shipped_dir, tmp
         out_dir,
         COEFFICIENTS,
         SIGMAS,
-        reference_rows(),
+        made_up_references(),
         quarterly_table(),
         QUARTERLY_FROM,
         made="2026-12-02T12:00:00",
@@ -359,3 +407,22 @@ def test_write_file_set_leaves_the_shipped_tables_byte_for_byte(shipped_dir, tmp
             assert extension_bytes(
                 out_dir / row["file"], "CALALIGN"
             ) == extension_bytes(shipped_dir / row["template"], "CALALIGN")
+
+
+def test_write_file_set_refuses_a_folder_with_other_calalign_files(
+    shipped_dir, tmp_path
+):
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "pcadD2020-07-01alignN0011.fits").write_bytes(b"")  # from an older plan
+    with pytest.raises(ValueError, match="pcadD2020-07-01alignN0011.fits"):
+        write_file_set(
+            shipped_dir,
+            out_dir,
+            COEFFICIENTS,
+            SIGMAS,
+            moved_references(),
+            quarterly_table(),
+            QUARTERLY_FROM,
+            made="2026-12-02T12:00:00",
+        )

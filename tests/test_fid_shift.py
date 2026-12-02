@@ -158,6 +158,12 @@ def test_fid_shift_is_the_gradient_term_in_degrees():
     assert shift["quarter"] == "2025Q3"
 
 
+def test_fid_shift_names_the_reference_row_whose_span_holds_the_date():
+    # 2020-07-01 comes before the 2020-07-02 CALALIGN start, so it takes 2020Q2's row
+    shift = fid_shift("2020-07-01T06:00:00", {"OOBAGRD3": 0.5, "OOBAGRD6": 0.1})
+    assert shift["quarter"] == "2020Q2"
+
+
 def test_fid_shift_refuses_a_quarter_without_a_reference():
     with pytest.raises(ValueError, match="reference"):
         fid_shift("1999-06-01T00:00:00", {"OOBAGRD3": 0.9, "OOBAGRD6": 0.04})

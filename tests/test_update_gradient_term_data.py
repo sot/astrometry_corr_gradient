@@ -16,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from update_gradient_term_data import data_block, handoff_data
 
 from astrometry_corr_gradient import gradient_term
+from astrometry_corr_gradient.calibration import quarter_start
+from astrometry_corr_gradient.gradient_term import label_index
 
 
 def made_up_export() -> Table:
@@ -80,6 +82,8 @@ def test_data_block_reads_back_as_the_same_data():
     assert namespace["SIGMAS"] == sigmas
     written = Table.read(namespace["REFERENCE_CSV"], format="ascii.csv")
     assert list(written["quarter"]) == list(references["quarter"])
+    assert list(written["start"]) == list(references["start"])
+    assert list(written["stop"]) == list(references["stop"])
     assert np.allclose(written["OOBAGRD3"], references["OOBAGRD3"], rtol=0, atol=1e-5)
     written_vectors = Table.read(namespace["TEST_VECTOR_CSV"], format="ascii.csv")
     assert list(written_vectors["obsid"]) == list(vectors["obsid"])
@@ -92,7 +96,10 @@ def made_up_early_references(quarters: list[str]) -> Table:
         {
             "quarter": quarters,
             "start": [
-                f"{label[:4]}-{3 * (int(label[-1]) - 1) + 1:02d}-01"
+                f"{quarter_start(label_index(label))}T00:00:00" for label in quarters
+            ],
+            "stop": [
+                f"{quarter_start(label_index(label) + 1)}T00:00:00"
                 for label in quarters
             ],
             "from_quarter": quarters,
@@ -127,6 +134,39 @@ def test_handoff_data_puts_the_early_references_ahead_of_the_calibrations():
 
 def test_handoff_data_refuses_a_gap_before_the_calibrations_rows():
     early = made_up_early_references(["2007Q2", "2007Q3"])  # 2007Q4 missing
+    with pytest.raises(ValueError, match="2007Q4"):
+        handoff_data(
+            made_up_export(),
+            test_quarters=("2008Q3",),
+            lagging_from="2008Q4",
+            early_references=early,
+        )
+
+
+def test_handoff_data_moves_a_reference_boundary_to_an_epoch_start():
+    # 2008-08-10 is 40 days into 2008Q3, which starts there: August 1-9 count in 2008Q2,
+    # and 2008Q3 keeps 3 observations, too few, so it uses 2008Q2's
+    coefficients, _, references, vectors = handoff_data(
+        made_up_export(),
+        test_quarters=("2008Q2",),
+        lagging_from="2008Q4",
+        epoch_starts=["2008-08-10T00:00:00"],
+    )
+    assert references["stop"][1] == references["start"][2] == "2008-08-10T00:00:00"
+    assert list(references["observations"]) == [12, 21, 21, 21]
+    assert list(references["from_quarter"]) == ["2008Q1", "2008Q2", "2008Q2", "2008Q2"]
+    term = gradient_term.gradient_term(
+        vectors["date"],
+        {name: vectors[name] for name in gradient_term.GRADIENT_MSIDS},
+        references,
+        coefficients,
+    )
+    assert np.allclose(term["dz"], vectors["dz"], rtol=0, atol=1e-9)
+
+
+def test_handoff_data_refuses_spans_that_do_not_meet():
+    early = made_up_early_references(["2007Q3", "2007Q4"])
+    early["stop"][-1] = "2007-12-20T00:00:00"  # 2008Q1 starts on 2008-01-01
     with pytest.raises(ValueError, match="2007Q4"):
         handoff_data(
             made_up_export(),

@@ -18,6 +18,12 @@ Four steps, each a function:
    functions just before it (``quarter_references()``, ``fit_coefficients()``,
    ``recent_sigma()``).
 
+The reference table's rows cover spans: calendar quarters, except that a
+quarter boundary moves to an N0009 or N0010 CALALIGN start inside a quarter
+(``reference_spans()``, ``span_epoch_starts()``). The fit and the sigmas keep
+calendar quarters: the offsets are rebased onto one matrix, so the shipped
+epochs do not enter them.
+
 The only input is the astromon database. The telemetry comes from cheta
 (``gradient_series()``) and the safing intervals from kadi and cheta
 (``bad_intervals()``), each cached on disk; ``cached_series()`` and
@@ -30,12 +36,18 @@ import numpy as np
 from astropy.table import Table
 from cxotime import CxoTime
 
-from astrometry_corr_gradient.calalign import current_caldb_matrices, latest_matrices
+from astrometry_corr_gradient.calalign import (
+    current_caldb_matrices,
+    current_epochs,
+    latest_matrices,
+)
 from astrometry_corr_gradient.crossmatch import inconsistent_obsid_mask
 from astrometry_corr_gradient.gradient_term import (
     AXES,
     GRADIENT_MSIDS,
+    label_index,
     quarter_index,
+    reference_rows,
 )
 from astrometry_corr_gradient.groups import linked_group_ids
 from astrometry_corr_gradient.telemetry import (
@@ -53,6 +65,9 @@ SIGMA_QUARTERS = 20
 # the reference rows before FIRST_YEAR, from telemetry alone (scripts/make_early_references.py)
 EARLY_REFERENCES_PATH = Path(__file__).parent / "data" / "early_references.ecsv"
 SAME_OBSID_THRESHOLD = 0.75  # arcsec; see crossmatch.inconsistent_obsid_mask
+# today's CALDB's CALALIGN versions whose starts inside a quarter move a reference
+# boundary (Jean, 2026-12-02); N0008's 10-day and monthly files of 1999-2003 keep the quarters
+SPAN_VERSIONS = ("N0009", "N0010")
 COLUMN_DESCRIPTIONS = {
     "obsid": "the observation",
     "date": "the observation's time (UTC)",
@@ -250,6 +265,98 @@ def quarter_start(index: int) -> str:
     return f"{index // 4}-{3 * (index % 4) + 1:02d}-01"
 
 
+def quarter_bounds(index: int) -> tuple[str, str]:
+    """The quarter's calendar span, ISO: its first instant and the next quarter's.
+
+    >>> quarter_bounds(2024 * 4 + 2)
+    ('2024-07-01T00:00:00', '2024-10-01T00:00:00')
+    """
+    return f"{quarter_start(index)}T00:00:00", f"{quarter_start(index + 1)}T00:00:00"
+
+
+def span_epoch_starts(table: Table | None = None) -> list[str]:
+    """The starts (ISO) of today's CALDB's ``SPAN_VERSIONS`` files, the ones that may move a reference boundary."""
+    epochs = current_epochs(table)
+    return [
+        str(start)
+        for start, version in zip(epochs["start"], epochs["version"], strict=True)
+        if version in SPAN_VERSIONS
+    ]
+
+
+def reference_spans(first_quarter: int, last_quarter: int, epoch_starts=()) -> Table:
+    """Each reference row's span: the calendar quarters, each boundary moved to an epoch start near it.
+
+    An epoch start inside a quarter moves the nearer of that quarter's two
+    boundaries to itself (on a tie, the later one), so the days between go with
+    the quarter whose CALALIGN matrix they share. A start on a boundary moves
+    nothing; one whose boundary is outside these quarters is ignored.
+
+    >>> spans = reference_spans(2003 * 4 + 1, 2003 * 4 + 2, ["2003-06-09T00:00:00"])
+    >>> [str(start) for start in spans["start"]]
+    ['2003-04-01T00:00:00', '2003-06-09T00:00:00']
+
+    Raises
+    ------
+    ValueError
+        If two epoch starts would move the same boundary.
+    """
+    indexes = range(first_quarter, last_quarter + 1)
+    boundaries = [quarter_bounds(index)[0] for index in indexes]
+    boundaries.append(quarter_bounds(last_quarter)[1])
+    moved: dict[int, str] = {}
+    for epoch_start in epoch_starts:
+        start = CxoTime(str(epoch_start)).isot[:19]
+        seconds = CxoTime(start).secs
+        index = int(quarter_index(start)[0])
+        opening, closing = (CxoTime(bound).secs for bound in quarter_bounds(index))
+        if seconds == opening:
+            continue
+        nearer = index if seconds - opening < closing - seconds else index + 1
+        position = nearer - first_quarter
+        if not 0 <= position < len(boundaries):
+            continue
+        if position in moved:
+            raise ValueError(
+                f"{moved[position]} and {start} would both move the boundary at"
+                f" {boundaries[position]}"
+            )
+        moved[position] = start
+    for position, start in moved.items():
+        boundaries[position] = start
+    return Table(
+        {
+            "quarter": [quarter_label(index) for index in indexes],
+            "start": boundaries[:-1],
+            "stop": boundaries[1:],
+        }
+    )
+
+
+def span_quarter_index(times, spans: Table | None) -> np.ndarray:
+    """Each time's reference quarter: the quarter of the span that holds it, else its calendar quarter."""
+    quarters = quarter_index(times)
+    if spans is None or len(spans) == 0:
+        return quarters
+    rows = reference_rows(times, spans)
+    inside = rows >= 0
+    quarters[inside] = [
+        label_index(str(label)) for label in np.asarray(spans["quarter"])[rows[inside]]
+    ]
+    return quarters
+
+
+def span_bounds(spans: Table | None, index: int) -> tuple[str, str]:
+    """A quarter's span from ``spans`` if it has the quarter, else its calendar span."""
+    if spans is not None:
+        labels = list(np.asarray(spans["quarter"]).astype(str))
+        label = quarter_label(index)
+        if label in labels:
+            row = spans[labels.index(label)]
+            return str(row["start"]), str(row["stop"])
+    return quarter_bounds(index)
+
+
 def quarter_references(
     quarters: np.ndarray,
     gradients: dict,
@@ -257,6 +364,7 @@ def quarter_references(
     *,
     lagging_from: int | None,
     min_observations: int = MIN_OBSERVATIONS,
+    spans: Table | None = None,
 ) -> Table:
     """Make the reference table: one row per quarter Q, the OOBAGRD3 and OOBAGRD6 that observations in Q use.
 
@@ -270,7 +378,8 @@ def quarter_references(
     Parameters
     ----------
     quarters : numpy.ndarray
-        Each observation's ``quarter_index()``; one value per observation, not per source.
+        Each observation's quarter, ``span_quarter_index()`` of its time (its
+        calendar quarter without spans); one value per observation, not per source.
     gradients : dict
         OOBAGRD3 and OOBAGRD6 per observation (K).
     last_complete_quarter : int
@@ -281,14 +390,17 @@ def quarter_references(
     min_observations : int
         A quarter needs this many observations with both gradients; with fewer,
         the latest earlier quarter that has enough is used.
+    spans : astropy.table.Table, optional
+        ``reference_spans()``: each row's start and stop come from here;
+        calendar quarters without it, or for a quarter it lacks.
 
     Returns
     -------
     astropy.table.Table
         From the first quarter that has a reference through the quarter after
-        ``last_complete_quarter`` (the one now filling): its label and first
-        day, the quarter the reference comes from, the number of observations
-        behind it, and each gradient's median over them.
+        ``last_complete_quarter`` (the one now filling): its label, its span's
+        start and stop, the quarter the reference comes from, the number of
+        observations behind it, and each gradient's median over them.
 
     Raises
     ------
@@ -317,10 +429,12 @@ def quarter_references(
         if candidates.size == 0:
             continue  # a lagging first quarter has nothing before it
         source = int(candidates.max())
+        start, stop = span_bounds(spans, index)
         table_rows.append(
             {
                 "quarter": quarter_label(index),
-                "start": quarter_start(index),
+                "start": start,
+                "stop": stop,
                 "from_quarter": quarter_label(source),
                 "observations": counts[source],
             }
@@ -335,13 +449,15 @@ def dwell_references(
     times: np.ndarray,
     gradients: dict,
     min_dwells: int = MIN_OBSERVATIONS,
+    spans: Table | None = None,
 ) -> Table:
     """Reference rows from telemetry alone: each quarter's median, over its dwells, of each gradient's dwell mean.
 
     For the quarters before the calibration starts (1999Q3 to 2003Q4), which have
     gradient telemetry but too few matched sources. A dwell belongs to the
-    quarter it starts in; its mean is the average of the samples from its start
-    to its stop, and a dwell with no samples is left out. Kadi's dwells are
+    span it starts in (``spans``; calendar quarters without them); its mean is
+    the average of the samples from its start to its stop, and a dwell with no
+    samples is left out. Kadi's dwells are
     Kalman dwells, so safe-mode telemetry stays out without the safing
     intervals. Each row uses its own quarter, as history does.
 
@@ -355,6 +471,8 @@ def dwell_references(
         OOBAGRD3 and OOBAGRD6 at ``times`` (K).
     min_dwells : int
         A quarter needs this many dwells with samples; with fewer it gets no row.
+    spans : astropy.table.Table, optional
+        ``reference_spans()``; calendar quarters without them.
 
     Returns
     -------
@@ -373,24 +491,33 @@ def dwell_references(
         )
         with np.errstate(invalid="ignore", divide="ignore"):
             means[name] = (cumulative[last] - cumulative[first]) / (last - first)
-    quarters = quarter_index(CxoTime(np.asarray(dwell_starts, float)))
+    quarters = span_quarter_index(CxoTime(np.asarray(dwell_starts, float)), spans)
     table_rows = []
     for index in np.unique(quarters[has_samples]):
         rows = has_samples & (quarters == index)
         if rows.sum() < min_dwells:
             continue
+        start, stop = span_bounds(spans, int(index))
         table_rows.append(
             {
                 "quarter": quarter_label(int(index)),
-                "start": quarter_start(int(index)),
+                "start": start,
+                "stop": stop,
                 "from_quarter": quarter_label(int(index)),
                 "observations": int(rows.sum()),
             }
             | {name: float(np.median(means[name][rows])) for name in GRADIENT_MSIDS}
         )
-    names = ["quarter", "start", "from_quarter", "observations", *GRADIENT_MSIDS]
+    names = [
+        "quarter",
+        "start",
+        "stop",
+        "from_quarter",
+        "observations",
+        *GRADIENT_MSIDS,
+    ]
     if not table_rows:
-        return Table(names=names, dtype=[str, str, str, int, float, float])
+        return Table(names=names, dtype=[str, str, str, str, int, float, float])
     return Table(rows=table_rows, names=names)
 
 
@@ -455,7 +582,10 @@ def recent_sigma(
 
 
 def solve(
-    calibration: Table, last_complete_quarter: int, lagging_from: int | None
+    calibration: Table,
+    last_complete_quarter: int,
+    lagging_from: int | None,
+    epoch_starts=None,
 ) -> tuple[dict, dict, Table]:
     """Step 4: the coefficients (deg per K), sigmas (K) and reference table, unrounded.
 
@@ -465,7 +595,9 @@ def solve(
     sigmas those of the last ``SIGMA_QUARTERS`` complete quarters (5 years), and the
     references one value per observation (its sources share its gradients).
     ``last_complete_quarter`` and ``lagging_from`` are as for
-    ``quarter_references()``.
+    ``quarter_references()``. The references are over ``reference_spans()``
+    with ``epoch_starts`` (today's N0009 and N0010 starts by default; empty
+    for calendar quarters); the fit and the sigmas over calendar quarters.
     """
     quarters = quarter_index(np.asarray(calibration["date"]).astype(str))
     gradients = {name: np.asarray(calibration[name], float) for name in GRADIENT_MSIDS}
@@ -485,11 +617,20 @@ def solve(
         name: recent_sigma(quarters[both], column[both], last_complete_quarter)
         for name, column in gradients.items()
     }
+    spans = reference_spans(
+        int(quarters.min()),
+        max(int(quarters.max()), last_complete_quarter + 1),
+        span_epoch_starts() if epoch_starts is None else epoch_starts,
+    )
+    span_quarters = span_quarter_index(
+        np.asarray(calibration["date"]).astype(str), spans
+    )
     _, first_rows = np.unique(np.asarray(calibration["obsid"]), return_index=True)
     references = quarter_references(
-        quarters[first_rows],
+        span_quarters[first_rows],
         {name: column[first_rows] for name, column in gradients.items()},
         last_complete_quarter=last_complete_quarter,
         lagging_from=lagging_from,
+        spans=spans,
     )
     return coefficients, sigmas, references

@@ -1,12 +1,13 @@
-"""CALALIGN files with the gradient term: one file per calendar quarter, the term in PERIFIDCORR.
+"""CALALIGN files with the gradient term: one file per reference span, the term in PERIFIDCORR.
 
 Made from the shipped CALALIGN files (a folder of them, as in the CALDB) and
 this package's numbers:
 
 - **Files and times.** Every shipped file's start (CVSD0001) up to
-  ``quarterly_from``, and 00:00 UTC on every calendar quarter's first day. So
-  each file covers one quarter, and each shipped matrix stays in force over
-  exactly the same times as before.
+  ``quarterly_from``, and every reference row's start: the calendar quarters,
+  but for the boundaries moved to an N0009 or N0010 start (see
+  ``gradient_term``). So each file lies in one reference row's span, and each
+  shipped matrix stays in force over exactly the same times as before.
 - **CALALIGN.** Before ``quarterly_from``, the shipped matrices, unchanged.
   From it, the quarterly matrices: each detector's ACA_MISALIGN with that
   quarter's dy and dz (``data/calalign_mock_n0011.ecsv``) and the shipped
@@ -20,8 +21,8 @@ this package's numbers:
 
   and likewise term_z, in degrees, subtracted from ang_y_sm and ang_z_sm
   (``term_from_perifidcorr()``). GRAD_* (deg per sigma) are k = c x s; SIG_*
-  and REF_* are in K; REF_QTR is the file's quarter and REF_FROM the quarter
-  its references were measured in. Column names are placeholders until CXC's
+  and REF_* are in K; REF_QTR is the file's reference row (a quarter) and
+  REF_FROM the quarter its references were measured in. Column names are placeholders until CXC's
   conventions settle them.
 - **Headers.** CVSD0001 and CVST0001 (wherever the shipped file has them, and
   always on CALALIGN) and TSTART and TSTOP set to the file's times, DATE to
@@ -40,11 +41,11 @@ from astropy.io import fits
 from astropy.table import Table
 from cxotime import CxoTime
 
-from astrometry_corr_gradient.calibration import quarter_label, quarter_start
+from astrometry_corr_gradient.calibration import quarter_label
 from astrometry_corr_gradient.gradient_term import (
     GRADIENT_MSIDS,
-    label_index,
     quarter_index,
+    reference_rows,
 )
 
 VERSION = "N0011"
@@ -114,39 +115,47 @@ def shipped_epochs(folder: str | Path) -> Table:
     return table
 
 
-def file_plan(epochs: Table, quarterly_from: str, last_quarter: str) -> Table:
-    """Every file of the set: its start and stop, quarter, shipped template, and where its matrices come from.
+def file_plan(epochs: Table, spans: Table, quarterly_from: str) -> Table:
+    """Every file of the set: its start and stop, reference row, shipped template, and where its matrices come from.
 
-    Starts are the shipped epochs' up to ``quarterly_from`` and every calendar
-    quarter's first day after the first epoch, through ``last_quarter``. The
-    template is the shipped file in force at the start; ``matrix`` is
-    ``shipped`` before ``quarterly_from`` and ``quarterly`` from it. The last
-    file has no stop.
+    Starts are the shipped epochs' up to ``quarterly_from`` and every span's
+    start after the first epoch, through the last span; ``spans`` is the
+    reference table, or any table with its quarter, start and stop. Each file
+    takes the row whose span holds its start. The template is the shipped file
+    in force at the start; ``matrix`` is ``shipped`` before ``quarterly_from``
+    and ``quarterly`` from it. The last file has no stop.
+
+    Raises
+    ------
+    ValueError
+        If a file starts outside every span, or two files would share a name.
     """
     quarterly_secs = CxoTime(quarterly_from).secs
-    first_secs = CxoTime(str(epochs["start"][0])).secs
-    starts = {
-        str(start): CxoTime(str(start)).secs
-        for start in epochs["start"]
-        if CxoTime(str(start)).secs <= quarterly_secs
-    }
-    for index in range(
-        int(quarter_index(CxoTime(first_secs))[0]) + 1, label_index(last_quarter) + 1
-    ):
-        start = f"{quarter_start(index)}T00:00:00"
-        starts[start] = CxoTime(start).secs
-    ordered = sorted(starts, key=starts.get)
     epoch_secs = np.array([CxoTime(str(start)).secs for start in epochs["start"]])
+    by_secs = {  # one start per instant, the shipped spelling first
+        float(secs): str(start)
+        for start, secs in zip(epochs["start"], epoch_secs, strict=True)
+        if secs <= quarterly_secs
+    }
+    for start in spans["start"]:
+        secs = float(CxoTime(str(start)).secs)
+        if secs > epoch_secs[0]:
+            by_secs.setdefault(secs, str(start))
+    ordered = [by_secs[secs] for secs in sorted(by_secs)]
+    rows_of = reference_rows(ordered, spans)
+    outside = [start for start, row in zip(ordered, rows_of, strict=True) if row < 0]
+    if outside:
+        raise ValueError(f"files starting {outside} are outside the reference spans")
     rows = []
     for position, start in enumerate(ordered):
-        secs = starts[start]
+        secs = CxoTime(start).secs
         in_force = int(np.flatnonzero(epoch_secs <= secs)[-1])
         rows.append(
             {
                 "file": f"pcadD{start[:10]}align{VERSION}.fits",
                 "start": start,
                 "stop": ordered[position + 1] if position + 1 < len(ordered) else "",
-                "quarter": quarter_label(int(quarter_index(CxoTime(secs))[0])),
+                "quarter": str(spans["quarter"][rows_of[position]]),
                 "matrix": "quarterly" if secs >= quarterly_secs else "shipped",
             }
         )
@@ -166,8 +175,8 @@ def perifidcorr_row(
     """PERIFIDCORR's one row: the periscope coefficients, then the gradient term for the reference row's quarter.
 
     ``coefficients`` are c (deg per K) by axis and gradient, ``sigmas`` (K) by
-    gradient; the row stores k = c x s. ``reference`` is the quarter's row of
-    the reference table.
+    gradient; the row stores k = c x s. ``reference`` is the file's row of the
+    reference table, the one whose span holds the file.
     """
     row = {name: periscope[name] for name in PERISCOPE_COLUMNS}
     for (axis_name, name), column in GRADIENT_COLUMNS.items():
@@ -366,15 +375,26 @@ def write_file_set(
 ) -> Table:
     """Write every file of the set to ``out_dir``, with ``manifest.ecsv``; return the manifest.
 
-    The set runs through the reference table's last quarter. ``out_dir`` is
-    created; files already there are replaced.
+    The set runs through the reference table's last row. ``out_dir`` is
+    created; files of the plan already there are replaced.
+
+    Raises
+    ------
+    ValueError
+        If ``out_dir`` holds CALALIGN files that are not in the plan (an older
+        set's), which would otherwise sit among the new ones.
     """
     made = made or CxoTime.now().isot[:19]
     out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    plan = file_plan(
-        shipped_epochs(shipped_folder), quarterly_from, str(references["quarter"][-1])
+    plan = file_plan(shipped_epochs(shipped_folder), references, quarterly_from)
+    others = sorted(
+        path.name
+        for path in out_dir.glob("pcadD*align*.fits")
+        if path.name not in set(plan["file"])
     )
+    if others:
+        raise ValueError(f"{out_dir} holds CALALIGN files not in this set: {others}")
+    out_dir.mkdir(parents=True, exist_ok=True)
     for plan_row in plan:
         with build_file(
             plan_row, coefficients, sigmas, references, quarterly, made
@@ -389,7 +409,7 @@ def write_file_set(
         ]
     manifest.meta.update(
         {
-            "description": "CALALIGN files with the gradient term in PERIFIDCORR, one per calendar quarter"
+            "description": "CALALIGN files with the gradient term in PERIFIDCORR, one per reference span"
             " (astrometry_corr_gradient.caldb_files)",
             "made": made,
             "shipped": str(shipped_folder),

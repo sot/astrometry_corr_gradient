@@ -31,7 +31,7 @@ observation. So it leaves each observation's average position about where it
 was.
 
 The new correction is absolute: one constant per observation, from how far
-the observation's mean gradients are from the quarter's reference. It moves
+the observation's mean gradients are from its reference row's. It moves
 each observation's average position, which the periscope correction leaves
 alone.
 
@@ -51,18 +51,20 @@ code, the numbers and the test vectors. It needs only numpy and astropy.
    intervals masked.
 2. **Coefficients:** c3 and c6 for the axis, below, in deg per K, as the
    periscope correction's (CALALIGN's PERIFIDCORR).
-3. **References:** ref3 and ref6, from the reference table's row for the
-   calendar quarter (UTC) of the observation's start time (DATE-OBS). They
-   remove the drift that fixed coefficients would otherwise give over the
-   mission; see below.
+3. **References:** ref3 and ref6, from the reference table's row whose span
+   (`start` to `stop`, UTC) holds the observation's start time (DATE-OBS):
+   its calendar quarter, except next to an N0009 or N0010 CALALIGN start
+   inside a quarter, where the boundary moves to that start. They remove the
+   drift that fixed coefficients would otherwise give over the mission; see
+   below.
 4. **Result:** the term in degrees, the expected X-ray minus catalog offset
    (times 3600 for arcsec). The corrected offset is the observed one minus
    the term.
 5. **Apply:** in `aca_corr_fid`, subtract the term from every good fid
    centroid, both in degrees: `ang_y_sm -= term_dy`, `ang_z_sm -= term_dz`.
    Details and a test below.
-6. **No term** if a gradient is missing or the quarter has no row: the term is
-   0 and the observation is flagged.
+6. **No term** if a gradient is missing or no row's span holds the time: the
+   term is 0 and the observation is flagged.
 7. **Check:** match the test vectors below.
 
 **Still open:**
@@ -118,7 +120,8 @@ Two ways to write the same term:
 - **Per K:** `term = c3 * (OOBAGRD3 - ref3) + c6 * (OOBAGRD6 - ref6)`
 - **Per sigma:** `term = k3 * (OOBAGRD3 - ref3) / s3 + k6 * (OOBAGRD6 - ref6) / s6`
 
-**ref3** and **ref6** are the quarter's references, from the table below.
+**ref3** and **ref6** are the references of the row whose span holds the
+observation, from the table below.
 **s** is each gradient's standard deviation over the last 5 years. **k** = c x s
 is the degrees for a one-sigma move (also shown in arcsec), so the two
 gradients compare directly. The sigmas cancel: they change k, never the term.
@@ -158,18 +161,19 @@ changes in the offsets. The coefficients themselves were fit within each
 quarter, so they only describe how the offsets follow the gradients over
 weeks to months.
 
-We compensate for the drift with time-based references. Each calendar
-quarter's reference is the median of each gradient over that quarter's
-observations, and the correction is measured from it:
+We compensate for the drift with time-based references. Each row's reference
+is the median of each gradient over the observations in its span (its
+calendar quarter, or up to a nearby N0009 or N0010 CALALIGN start), and the
+correction is measured from it:
 
 `term = c3 * (OOBAGRD3 - ref3) + c6 * (OOBAGRD6 - ref6)`
 
-This subtracts the correction's typical value in each quarter, so over a
-quarter's observations its median is close to zero: typically 0.005", at most
-0.08". (Not exactly zero, because the medians are taken of each gradient, not
-of the correction.) The correction then removes only how each observation
-differs from the quarter's typical one, which narrows the scatter; each
-quarter's median offset stays where CALALIGN puts it.
+This subtracts the correction's typical value in each span, so over a span's
+observations its median is close to zero: typically 0.006", at most 0.08".
+(Not exactly zero, because the medians are taken of each gradient, not of the
+correction.) The correction then removes only how each observation differs
+from the span's typical one, which narrows the scatter; each span's median
+offset stays where CALALIGN puts it.
 
 Past quarters use their own observations. A new quarter's observations are
 processed before the quarter is over, so from the release on each new quarter
@@ -200,8 +204,12 @@ drift[rows].pprint(max_width=-1)
 markdown_references = """\
 ## Reference table
 
-One row per calendar quarter. Observations in that quarter use its OOBAGRD3
-and OOBAGRD6, in K, as ref3 and ref6. `gradient_term()` only looks up the row;
+One row per calendar quarter. Observations from its `start` to its `stop`
+(UTC) use its OOBAGRD3 and OOBAGRD6, in K, as ref3 and ref6. The span is the
+quarter, except that a boundary moves to an N0009 or N0010 CALALIGN start
+inside a quarter: 2003Q3 starts on 2003-06-09, 2007Q1 on 2006-12-10, 2012Q4
+on 2012-09-13, 2013Q1 on 2013-01-19, and each third quarter from 2013 to 2021
+on July 2, when that year's CALALIGN file starts. `gradient_term()` only looks up the row;
 how the row was made does not matter to it. `from_quarter` is the quarter
 whose observations made the row; `observations` is how many. `basis` is
 `matched` for rows from observations with matched sources (2004 on) and
@@ -265,8 +273,8 @@ ang_z_sm -= term_dz
   engineering samples over the fid centroids' time range, with bad samples
   interpolated. Without them (no usable OBC data, or `apply_pericorr` off)
   there is no term.
-- **Reference quarter:** the calendar quarter (UTC) of the observation's start
-  (DATE-OBS).
+- **Reference row:** the row whose span holds the observation's start
+  (DATE-OBS, UTC).
 
 With the periscope correction, each good fid centroid becomes
 
@@ -348,18 +356,15 @@ def gradient_term_fid_correction(
         means[name] = float(np.mean(np.interp(index, index[good], values[good])))
 
     # 3. NEW: the term, which is the fid shift (deg), once per aspect
-    #    interval: COEFFICIENTS, and the reference table's row for DATE-OBS's
-    #    calendar quarter (UTC).
+    #    interval: COEFFICIENTS, and the reference table's row whose span
+    #    (start to stop, UTC) holds DATE-OBS.
     shift = gradient_term.fid_centroid_shift(date_obs, means)
     if shift["no_reference"][0]:  # warn, and leave the centroids as they are
         return acacent, {"applied": False, "status": "NOREF", "means": means}
     shift_y_deg = float(shift["ang_y_sm"][0])
     shift_z_deg = float(shift["ang_z_sm"][0])
-    quarter = int(gradient_term.quarter_index(date_obs)[0])
     table = gradient_term.reference_table()
-    row = table[
-        [gradient_term.label_index(label) == quarter for label in table["quarter"]]
-    ][0]
+    row = table[int(gradient_term.reference_rows(date_obs, table)[0])]
 
     # 4. NEW: subtract it from every row of every good fid slot, whatever its
     #    algorithm or status (as the other two corrections do), after the
@@ -385,7 +390,7 @@ def gradient_term_fid_correction(
         "tmax": tmax,
         "means": means,
         "references": {name: float(row[name]) for name in gradient_term.GRADIENT_MSIDS},
-        "quarter": f"{quarter // 4}Q{quarter % 4 + 1}",
+        "quarter": str(row["quarter"]),
         "term_dy": shift_y_deg,  # deg
         "term_dz": shift_z_deg,
         "shift_y_deg": shift_y_deg,
@@ -416,16 +421,16 @@ acacent.ang_z_sm -= (float)term_dz;
 - **Already in `aca_corr_fid`:** the good fid slots (`info->datndx`), the fid
   time range (`info->sampdata.tmin`, `tmax`) and the mean gradients
   (`info->obcinfo.meanGradient3`, `meanGradient6`).
-- **New inputs:** the ACACENT file's DATE-OBS, for the calendar quarter (UTC);
+- **New inputs:** the ACACENT file's DATE-OBS, for the reference row (UTC);
   `COEFFICIENTS` and the reference table from `gradient_term.py`. The table
   gets a new row each quarter, from the previous quarter's observations.
 - **No term** (warn, and leave the centroids as they are) when the mean
   gradients don't exist (the periscope correction is off or has no usable OBC
-  data), or the reference table has no row for the quarter (before 2004Q1 for
-  now, or a quarter not yet added).
+  data), or no reference row's span holds DATE-OBS (before 1999Q3, or a
+  quarter not yet added).
 - **More than one aspect interval:** `aca_corr_fid` runs on each interval's
   ACACENT, so each gets its own means and term. Which DATE-OBS sets the
-  quarter matters only for an observation that crosses a quarter boundary.
+  row matters only for an observation that crosses a span boundary.
 - **Suggested, not decided:** a parameter to turn it off, like
   `apply_pericorr`; header keywords recording the term (step 5, and below).
 - **Checks:** the term matches the test vectors above; on a real observation,

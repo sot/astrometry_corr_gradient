@@ -1,4 +1,4 @@
-"""Write the full set of CALALIGN files with the gradient term, one per calendar quarter.
+"""Write the full set of CALALIGN files with the gradient term, one per reference span.
 
 From a folder of the shipped CALALIGN files (as in the CALDB) and this
 package's numbers: the coefficients and sigmas (``gradient_term``), the

@@ -8,6 +8,7 @@ from cxotime import CxoTime
 from astrometry_corr_gradient.calalign import (
     calalign_table,
     current_caldb_matrices,
+    current_epochs,
     latest_matrices,
     processing_matrices,
     rebase,
@@ -117,3 +118,13 @@ def test_the_data_file_holds_every_matrix_with_each_detectors_latest_on_2021_07_
     assert len(set(table["file"])) == 73
     assert set(table["detector"]) == {"ACIS-S", "ACIS-I", "HRC-S", "HRC-I"}
     assert {row["start"] for row in latest_matrices(table).values()} == {"2021-07-02"}
+
+
+def test_current_epochs_take_the_newest_releases_file_at_each_start():
+    epochs = current_epochs()
+    assert len(epochs) == 70  # the files in today's CALDB
+    version = dict(zip(epochs["start"], epochs["version"], strict=True))
+    assert version["1999-07-19T00:00:00"] == "N0008"
+    assert version["2003-06-09T00:00:00"] == "N0009"  # not the retired N0008 file
+    assert version["2013-01-19T00:00:00"] == "N0010"  # not the retired N0009 file
+    assert list(epochs["start_secs"]) == sorted(epochs["start_secs"])

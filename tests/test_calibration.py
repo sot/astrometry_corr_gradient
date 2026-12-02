@@ -19,7 +19,10 @@ from astrometry_corr_gradient.calibration import (
     quarter_references,
     quarter_start,
     recent_sigma,
+    reference_spans,
     solve,
+    span_epoch_starts,
+    span_quarter_index,
 )
 from astrometry_corr_gradient.gradient_term import label_index, quarter_index
 
@@ -185,6 +188,24 @@ def test_solve_uses_the_gradient_term_functions():
     assert list(references["OOBAGRD3"]) == pytest.approx(list(expected["OOBAGRD3"]))
 
 
+def test_solve_takes_the_references_over_each_rows_span_and_fits_by_calendar_quarter():
+    # 2008-05-10 is 39 days into 2008Q2: 2008Q2 starts there, so May 1-9 (11 observations) count in 2008Q1
+    table = made_up_calibration()
+    fitted, _, moved = solve(
+        table,
+        last_complete_quarter=2008 * 4 + 2,
+        lagging_from=None,
+        epoch_starts=["2008-05-10T00:00:00"],
+    )
+    calendar_fit, _, calendar = solve(
+        table, last_complete_quarter=2008 * 4 + 2, lagging_from=None, epoch_starts=[]
+    )
+    assert list(calendar["observations"][:2]) == [30, 30]
+    assert list(moved["observations"][:2]) == [41, 19]
+    assert moved["stop"][0] == moved["start"][1] == "2008-05-10T00:00:00"
+    assert fitted == calendar_fit  # the fit keeps calendar quarters
+
+
 def test_solve_takes_one_value_per_observation_for_the_references():
     # a second source of observation 0 shares its gradients and must not count twice
     table = made_up_calibration()
@@ -228,6 +249,115 @@ def test_quarter_labels_round_trip():
     assert quarter_start(QUARTER_2024Q3) == "2024-07-01"
     assert label_index("2024Q3") == QUARTER_2024Q3
     assert quarter_start(QUARTER_2024Q3 + 1) == "2024-10-01"
+
+
+def test_reference_spans_are_calendar_quarters_without_epoch_starts():
+    spans = reference_spans(label_index("2024Q3"), label_index("2025Q1"))
+    assert list(spans["quarter"]) == ["2024Q3", "2024Q4", "2025Q1"]
+    assert list(spans["start"]) == [
+        "2024-07-01T00:00:00",
+        "2024-10-01T00:00:00",
+        "2025-01-01T00:00:00",
+    ]
+    assert list(spans["stop"]) == list(spans["start"][1:]) + ["2025-04-01T00:00:00"]
+
+
+def test_reference_spans_move_the_nearer_boundary_to_an_epoch_start():
+    # 2003-06-09 is 22 days before 2003Q3, which starts early; 2003-10-20 is 19 days into 2003Q4, which starts late
+    spans = reference_spans(
+        label_index("2003Q2"),
+        label_index("2003Q4"),
+        ["2003-06-09T00:00:00", "2003-10-20T00:00:00"],
+    )
+    assert list(spans["start"]) == [
+        "2003-04-01T00:00:00",
+        "2003-06-09T00:00:00",
+        "2003-10-20T00:00:00",
+    ]
+    assert list(spans["stop"]) == [
+        "2003-06-09T00:00:00",
+        "2003-10-20T00:00:00",
+        "2004-01-01T00:00:00",
+    ]
+
+
+def test_reference_spans_ignore_starts_on_a_boundary_and_far_outside():
+    spans = reference_spans(
+        label_index("2014Q1"),
+        label_index("2014Q2"),
+        ["2014-01-01T00:00:00", "2016-07-02T00:00:00"],
+    )
+    assert list(spans["start"]) == ["2014-01-01T00:00:00", "2014-04-01T00:00:00"]
+    assert spans["stop"][-1] == "2014-07-01T00:00:00"
+
+
+def test_reference_spans_move_an_edge_for_a_start_just_outside():
+    # 2014-07-02 12:00 is in 2014Q3, after the spans, but nearest 2014Q2's end
+    spans = reference_spans(
+        label_index("2014Q1"), label_index("2014Q2"), ["2014-07-02T12:00:00"]
+    )
+    assert spans["stop"][-1] == "2014-07-02T12:00:00"
+
+
+def test_reference_spans_refuse_two_starts_for_one_boundary():
+    with pytest.raises(ValueError, match="2003-06-20"):
+        reference_spans(
+            label_index("2003Q2"),
+            label_index("2003Q3"),
+            ["2003-06-09T00:00:00", "2003-06-20T00:00:00"],
+        )
+
+
+def test_span_epoch_starts_are_todays_n0009_and_n0010_starts():
+    starts = span_epoch_starts()
+    assert starts[:5] == [
+        "2003-06-09T00:00:00",  # N0009 (N0008's file of that start is retired)
+        "2006-12-10T00:00:00",
+        "2012-09-13T00:00:00",
+        "2013-01-19T00:00:00",  # N0010
+        "2013-07-02T12:00:00",
+    ]
+    assert starts[-1] == "2021-07-02T12:00:00"
+    assert len(starts) == 3 + 18
+
+
+def test_span_quarter_index_follows_the_spans_and_falls_back_to_the_calendar():
+    spans = reference_spans(
+        label_index("2003Q2"), label_index("2003Q3"), ["2003-06-09T00:00:00"]
+    )
+    quarters = span_quarter_index(
+        [
+            "2003-06-08T12:00:00",
+            "2003-06-09T00:00:00",
+            "2003-07-05T00:00:00",
+            "2004-02-01T00:00:00",  # after the spans: its calendar quarter
+        ],
+        spans,
+    )
+    assert quarters.tolist() == [
+        label_index(label) for label in ("2003Q2", "2003Q3", "2003Q3", "2004Q1")
+    ]
+
+
+def test_quarter_references_write_each_rows_span():
+    quarters = np.array([8000] * 12 + [8001] * 12)  # 2000Q1 and 2000Q2
+    gradients = {"OOBAGRD3": np.full(24, 0.1), "OOBAGRD6": np.full(24, 0.01)}
+    calendar = quarter_references(
+        quarters, gradients, last_complete_quarter=8001, lagging_from=None
+    )
+    assert list(calendar["start"]) == [
+        "2000-01-01T00:00:00",
+        "2000-04-01T00:00:00",
+        "2000-07-01T00:00:00",
+    ]
+    assert list(calendar["stop"]) == list(calendar["start"][1:]) + [
+        "2000-10-01T00:00:00"
+    ]
+    spans = reference_spans(8000, 8002, ["2000-06-20T00:00:00"])
+    moved = quarter_references(
+        quarters, gradients, last_complete_quarter=8001, lagging_from=None, spans=spans
+    )
+    assert moved["stop"][1] == moved["start"][2] == "2000-06-20T00:00:00"
 
 
 def test_quarter_references_uses_the_previous_quarter_and_falls_back():
@@ -399,7 +529,12 @@ def test_dwell_references_take_each_quarters_median_of_dwell_means():
     starts, stops, times, gradients = made_up_dwell_telemetry()
     table = dwell_references(starts, stops, times, gradients, min_dwells=4)
     assert list(table["quarter"]) == ["2001Q1", "2001Q2", "2001Q3"]
-    assert list(table["start"]) == ["2001-01-01", "2001-04-01", "2001-07-01"]
+    assert list(table["start"]) == [
+        "2001-01-01T00:00:00",
+        "2001-04-01T00:00:00",
+        "2001-07-01T00:00:00",
+    ]
+    assert list(table["stop"]) == list(table["start"][1:]) + ["2001-10-01T00:00:00"]
     assert list(table["from_quarter"]) == list(
         table["quarter"]
     )  # history: its own quarter
@@ -407,6 +542,19 @@ def test_dwell_references_take_each_quarters_median_of_dwell_means():
     # medians of 0.90, 0.91, 0.92, 0.93 and so on
     assert list(table["OOBAGRD3"]) == pytest.approx([0.915, 0.815, 0.715])
     assert list(table["OOBAGRD6"]) == pytest.approx([0.03, 0.03, 0.03])
+
+
+def test_dwell_references_follow_the_spans():
+    # 2001-05-02 12:00 is 31.5 days into 2001Q2, which starts there: May 1 and 2's dwells count in 2001Q1
+    starts, stops, times, gradients = made_up_dwell_telemetry()
+    spans = reference_spans(
+        label_index("2001Q1"), label_index("2001Q3"), ["2001-05-02T12:00:00"]
+    )
+    table = dwell_references(starts, stops, times, gradients, min_dwells=2, spans=spans)
+    assert list(table["observations"]) == [6, 2, 4]
+    assert table["stop"][0] == table["start"][1] == "2001-05-02T12:00:00"
+    # 0.80, 0.81 and 0.90 to 0.93; then 0.82, 0.83
+    assert list(table["OOBAGRD3"]) == pytest.approx([0.905, 0.825, 0.715])
 
 
 def test_dwell_references_skip_a_quarter_with_too_few_dwells():

@@ -14,6 +14,8 @@ Every CALALIGN matrix ever shipped, retired ones included, is copied into
   ``dy_rebased = dy - (processing dy - reference dy)``.
 - ``current_caldb_matrices()``: the matrix today's CALDB applies at each time
   (the newest release's rule).
+- ``current_epochs()``: today's CALDB's files, one per start, with their
+  versions.
 """
 
 from pathlib import Path
@@ -156,3 +158,44 @@ def current_caldb_matrices(
     table = calalign_table() if table is None else table
     newest = max(table["caldb_version"], key=release_tuple)
     return processing_matrices(detectors, times, np.full(len(detectors), newest), table)
+
+
+def current_epochs(table: Table | None = None) -> Table:
+    """Today's CALDB's files in time order: at each start, the file the newest release's rule picks.
+
+    A start whose pick is an older-starting file (a retired file's start) is
+    left out; a retired file that shares its start with today's file is not
+    today's. Columns: file, version, start (ISO, as CVSD0001) and start_secs.
+    """
+    table = calalign_table() if table is None else table
+    newest = release_tuple(max(table["caldb_version"], key=release_tuple))
+    files = {}
+    for row in table:
+        files.setdefault(
+            str(row["file"]),
+            (
+                release_tuple(row["caldb_version"]),
+                float(row["start_secs"]),
+                float(row["stop_secs"]),
+                str(row["version"]),
+                str(row["start"]),
+            ),
+        )
+    rows = []
+    for start_secs in sorted({start for _, start, _, _, _ in files.values()}):
+        candidates = [
+            (release, start, name)
+            for name, (release, start, stop, _, _) in files.items()
+            if start <= start_secs < stop and release <= newest
+        ]
+        _, start, name = max(candidates)
+        if start == start_secs:
+            rows.append(
+                {
+                    "file": name,
+                    "version": files[name][3],
+                    "start": CxoTime(files[name][4]).isot[:19],
+                    "start_secs": start_secs,
+                }
+            )
+    return Table(rows=rows)
