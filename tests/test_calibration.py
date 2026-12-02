@@ -13,6 +13,7 @@ from astrometry_corr_gradient.calibration import (
     cached_series,
     calibration_set,
     dwell_means,
+    dwell_references,
     fit_coefficients,
     quarter_label,
     quarter_references,
@@ -364,3 +365,67 @@ def test_recent_sigma_needs_two_values():
             last_complete_quarter=1,
             quarter_count=1,
         )
+
+
+def made_up_dwell_telemetry() -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+    """Twelve 1-hour dwells, four in each of 2001Q1 to 2001Q3, with 5-minute samples.
+
+    Inside each dwell OOBAGRD3 is constant at a value that steps by quarter
+    (0.9, 0.8, 0.7) plus 0.01 x the dwell's number in its quarter; OOBAGRD6 is
+    0.03 throughout. Between dwells both read 99, which must not count.
+    """
+    starts, stops = [], []
+    for month in (2, 5, 8):
+        for day in (1, 2, 3, 4):
+            start = CxoTime(f"2001-{month:02d}-{day:02d}T00:00:00").secs
+            starts.append(start)
+            stops.append(start + 3600.0)
+    times = np.arange(starts[0] - 86400.0, stops[-1] + 86400.0, 300.0)
+    oobagrd3 = np.full(len(times), 99.0)
+    oobagrd6 = np.full(len(times), 99.0)
+    for number, (start, stop) in enumerate(zip(starts, stops, strict=True)):
+        inside = (times >= start) & (times < stop)
+        oobagrd3[inside] = 0.9 - 0.1 * (number // 4) + 0.01 * (number % 4)
+        oobagrd6[inside] = 0.03
+    return (
+        np.array(starts),
+        np.array(stops),
+        times,
+        {"OOBAGRD3": oobagrd3, "OOBAGRD6": oobagrd6},
+    )
+
+
+def test_dwell_references_take_each_quarters_median_of_dwell_means():
+    starts, stops, times, gradients = made_up_dwell_telemetry()
+    table = dwell_references(starts, stops, times, gradients, min_dwells=4)
+    assert list(table["quarter"]) == ["2001Q1", "2001Q2", "2001Q3"]
+    assert list(table["start"]) == ["2001-01-01", "2001-04-01", "2001-07-01"]
+    assert list(table["from_quarter"]) == list(
+        table["quarter"]
+    )  # history: its own quarter
+    assert list(table["observations"]) == [4, 4, 4]  # dwells behind each median
+    # medians of 0.90, 0.91, 0.92, 0.93 and so on
+    assert list(table["OOBAGRD3"]) == pytest.approx([0.915, 0.815, 0.715])
+    assert list(table["OOBAGRD6"]) == pytest.approx([0.03, 0.03, 0.03])
+
+
+def test_dwell_references_skip_a_quarter_with_too_few_dwells():
+    starts, stops, times, gradients = made_up_dwell_telemetry()
+    table = dwell_references(starts[:9], stops[:9], times, gradients, min_dwells=5)
+    assert len(table) == 0
+    table = dwell_references(starts[1:], stops[1:], times, gradients, min_dwells=4)
+    assert list(table["quarter"]) == ["2001Q2", "2001Q3"]
+
+
+def test_dwell_references_ignore_dwells_without_samples():
+    starts, stops, times, gradients = made_up_dwell_telemetry()
+    empty = CxoTime("2001-02-20T00:00:00").secs  # a dwell in a telemetry gap
+    keep = (times < empty - 600) | (times > empty + 4000)
+    table = dwell_references(
+        np.append(starts, empty),
+        np.append(stops, empty + 3600.0),
+        times[keep],
+        {name: values[keep] for name, values in gradients.items()},
+        min_dwells=4,
+    )
+    assert list(table["observations"]) == [4, 4, 4]

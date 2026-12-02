@@ -28,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 from astropy.table import Table
+from cxotime import CxoTime
 
 from astrometry_corr_gradient.calalign import current_caldb_matrices, latest_matrices
 from astrometry_corr_gradient.crossmatch import inconsistent_obsid_mask
@@ -47,9 +48,10 @@ from astrometry_corr_gradient.telemetry import (
 
 FIRST_YEAR = 2004  # the calibration starts here
 MIN_OBSERVATIONS = 10  # a quarter needs this many observations to set a reference
-SIGMA_QUARTERS = (
-    20  # the sigmas use the last 5 years: the 20 complete quarters before the export
-)
+# the sigmas use the last 5 years: the 20 complete quarters before the export
+SIGMA_QUARTERS = 20
+# the reference rows before FIRST_YEAR, from telemetry alone (scripts/make_early_references.py)
+EARLY_REFERENCES_PATH = Path(__file__).parent / "data" / "early_references.ecsv"
 SAME_OBSID_THRESHOLD = 0.75  # arcsec; see crossmatch.inconsistent_obsid_mask
 COLUMN_DESCRIPTIONS = {
     "obsid": "the observation",
@@ -325,6 +327,71 @@ def quarter_references(
             | medians[source]
         )
     return Table(rows=table_rows)
+
+
+def dwell_references(
+    dwell_starts: np.ndarray,
+    dwell_stops: np.ndarray,
+    times: np.ndarray,
+    gradients: dict,
+    min_dwells: int = MIN_OBSERVATIONS,
+) -> Table:
+    """Reference rows from telemetry alone: each quarter's median, over its dwells, of each gradient's dwell mean.
+
+    For the quarters before the calibration starts (1999Q3 to 2003Q4), which have
+    gradient telemetry but too few matched sources. A dwell belongs to the
+    quarter it starts in; its mean is the average of the samples from its start
+    to its stop, and a dwell with no samples is left out. Kadi's dwells are
+    Kalman dwells, so safe-mode telemetry stays out without the safing
+    intervals. Each row uses its own quarter, as history does.
+
+    Parameters
+    ----------
+    dwell_starts, dwell_stops : numpy.ndarray
+        Each dwell's start and stop, CXC seconds.
+    times : numpy.ndarray
+        The telemetry's times, CXC seconds, increasing.
+    gradients : dict
+        OOBAGRD3 and OOBAGRD6 at ``times`` (K).
+    min_dwells : int
+        A quarter needs this many dwells with samples; with fewer it gets no row.
+
+    Returns
+    -------
+    astropy.table.Table
+        One row per quarter with enough dwells, in ``quarter_references()``'s
+        columns; ``observations`` counts the dwells.
+    """
+    times = np.asarray(times, float)
+    first = np.searchsorted(times, np.asarray(dwell_starts, float), side="left")
+    last = np.searchsorted(times, np.asarray(dwell_stops, float), side="left")
+    has_samples = last > first
+    means = {}
+    for name in GRADIENT_MSIDS:
+        cumulative = np.concatenate(
+            [[0.0], np.cumsum(np.asarray(gradients[name], float))]
+        )
+        with np.errstate(invalid="ignore", divide="ignore"):
+            means[name] = (cumulative[last] - cumulative[first]) / (last - first)
+    quarters = quarter_index(CxoTime(np.asarray(dwell_starts, float)))
+    table_rows = []
+    for index in np.unique(quarters[has_samples]):
+        rows = has_samples & (quarters == index)
+        if rows.sum() < min_dwells:
+            continue
+        table_rows.append(
+            {
+                "quarter": quarter_label(int(index)),
+                "start": quarter_start(int(index)),
+                "from_quarter": quarter_label(int(index)),
+                "observations": int(rows.sum()),
+            }
+            | {name: float(np.median(means[name][rows])) for name in GRADIENT_MSIDS}
+        )
+    names = ["quarter", "start", "from_quarter", "observations", *GRADIENT_MSIDS]
+    if not table_rows:
+        return Table(names=names, dtype=[str, str, str, int, float, float])
+    return Table(rows=table_rows, names=names)
 
 
 def fit_coefficients(

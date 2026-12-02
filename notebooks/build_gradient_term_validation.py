@@ -125,12 +125,14 @@ markdown_data = """\
 ## 1. The module's numbers
 
 Remake the coefficients, sigmas, reference table and test vectors from the
-calibration set, `gradient_term_calibration_set.ecsv`. They should match the
+calibration set, `gradient_term_calibration_set.ecsv`, and the telemetry-only
+references before 2004, `data/early_references.ecsv`. They should match the
 module exactly.
 """
 
 code_data = r"""
-coefficients, sigmas, references, vectors = handoff_data(inputs)
+early = Table.read(calibration.EARLY_REFERENCES_PATH, format="ascii.ecsv")
+coefficients, sigmas, references, vectors = handoff_data(inputs, early_references=early)
 assert coefficients == gradient_term.COEFFICIENTS
 assert sigmas == gradient_term.SIGMAS
 embedded = gradient_term.reference_table()

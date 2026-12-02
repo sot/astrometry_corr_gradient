@@ -160,7 +160,7 @@ def test_fid_shift_is_the_gradient_term_in_degrees():
 
 def test_fid_shift_refuses_a_quarter_without_a_reference():
     with pytest.raises(ValueError, match="reference"):
-        fid_shift("2001-06-01T00:00:00", {"OOBAGRD3": 0.9, "OOBAGRD6": 0.04})
+        fid_shift("1999-06-01T00:00:00", {"OOBAGRD3": 0.9, "OOBAGRD6": 0.04})
 
 
 def test_apply_fid_shift_moves_fid_rows_only_and_records_it(tmp_path):

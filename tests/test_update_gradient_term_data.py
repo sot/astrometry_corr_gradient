@@ -84,3 +84,67 @@ def test_data_block_reads_back_as_the_same_data():
     written_vectors = Table.read(namespace["TEST_VECTOR_CSV"], format="ascii.csv")
     assert list(written_vectors["obsid"]) == list(vectors["obsid"])
     assert np.allclose(written_vectors["dz"], vectors["dz"], rtol=0, atol=1e-9)
+
+
+def made_up_early_references(quarters: list[str]) -> Table:
+    """Telemetry-only reference rows, as scripts/make_early_references.py writes them."""
+    return Table(
+        {
+            "quarter": quarters,
+            "start": [
+                f"{label[:4]}-{3 * (int(label[-1]) - 1) + 1:02d}-01"
+                for label in quarters
+            ],
+            "from_quarter": quarters,
+            "observations": [300] * len(quarters),
+            "OOBAGRD3": [0.7123456] * len(quarters),
+            "OOBAGRD6": [0.0412345] * len(quarters),
+        }
+    )
+
+
+def test_handoff_data_puts_the_early_references_ahead_of_the_calibrations():
+    # 2008Q1 is also in the calibration, which wins
+    early = made_up_early_references(["2007Q3", "2007Q4", "2008Q1"])
+    _, _, references, _ = handoff_data(
+        made_up_export(),
+        test_quarters=("2008Q3",),
+        lagging_from="2008Q4",
+        early_references=early,
+    )
+    assert list(references["quarter"]) == [
+        "2007Q3",
+        "2007Q4",
+        "2008Q1",
+        "2008Q2",
+        "2008Q3",
+        "2008Q4",
+    ]
+    assert list(references["basis"]) == ["dwells", "dwells"] + ["matched"] * 4
+    assert references["OOBAGRD3"][0] == pytest.approx(0.71235)  # rounded to 5 decimals
+    assert references["observations"][0] == 300
+
+
+def test_handoff_data_refuses_a_gap_before_the_calibrations_rows():
+    early = made_up_early_references(["2007Q2", "2007Q3"])  # 2007Q4 missing
+    with pytest.raises(ValueError, match="2007Q4"):
+        handoff_data(
+            made_up_export(),
+            test_quarters=("2008Q3",),
+            lagging_from="2008Q4",
+            early_references=early,
+        )
+
+
+def test_data_block_writes_each_rows_basis():
+    early = made_up_early_references(["2007Q4"])
+    coefficients, sigmas, references, vectors = handoff_data(
+        made_up_export(),
+        test_quarters=("2008Q3",),
+        lagging_from="2008Q4",
+        early_references=early,
+    )
+    namespace: dict = {}
+    exec(data_block(coefficients, sigmas, references, vectors, "made up"), namespace)  # noqa: S102
+    written = Table.read(namespace["REFERENCE_CSV"], format="ascii.csv")
+    assert list(written["basis"]) == ["dwells"] + ["matched"] * 4

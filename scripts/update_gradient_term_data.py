@@ -13,10 +13,11 @@ anywhere:
 """
 
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
-from astropy.table import Table
+from astropy.table import Table, vstack
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # this checkout's package, before any installed copy
@@ -41,10 +42,39 @@ def significant(value: float) -> float:
     return float(f"{value:.4e}")
 
 
+def with_early_references(references: Table, early: Table) -> Table:
+    """The early rows (basis "dwells") ahead of the calibration's; where both have a quarter, the calibration's.
+
+    Raises
+    ------
+    ValueError
+        If the early rows and the calibration's leave a quarter out.
+    """
+    first = module.label_index(str(references["quarter"][0]))
+    early = Table(
+        early[[module.label_index(str(label)) < first for label in early["quarter"]]]
+    )
+    if len(early) == 0:
+        return references
+    early = early[
+        "quarter", "start", "from_quarter", "observations", *module.GRADIENT_MSIDS
+    ]
+    early["basis"] = "dwells"
+    combined = vstack([early, references], metadata_conflicts="silent")
+    indexes = [module.label_index(str(label)) for label in combined["quarter"]]
+    for before, after in pairwise(indexes):
+        if after != before + 1:
+            raise ValueError(
+                f"no reference row for {calibration.quarter_label(before + 1)}"
+            )
+    return combined
+
+
 def handoff_data(
     inputs: Table,
     test_quarters: tuple[str, ...] = TEST_QUARTERS,
     lagging_from: str = RELEASE_QUARTER,
+    early_references: Table | None = None,
 ) -> tuple[dict, dict, Table, Table]:
     """The coefficients, the sigmas, the reference table and the test vectors, as the module holds them.
 
@@ -55,6 +85,8 @@ def handoff_data(
     of the last 20 complete quarters (5 years). Quarters before ``lagging_from`` use their own
     median, later ones the previous quarter's; the export's own quarter
     (inputs.meta["made"]) was still filling, so it sets no reference.
+    ``early_references`` (telemetry only, ``scripts/make_early_references.py``)
+    go ahead of the calibration's rows; each row's ``basis`` says which it is.
     """
     dates = np.asarray(inputs["date"]).astype(str)
     obsids = np.asarray(inputs["obsid"])
@@ -75,6 +107,9 @@ def handoff_data(
         for axis_name, by_gradient in fitted.items()
     }
     sigmas = {name: round(sigma, 5) for name, sigma in fitted_sigmas.items()}
+    references["basis"] = "matched"
+    if early_references is not None:
+        references = with_early_references(references, early_references)
     for name in module.GRADIENT_MSIDS:
         references[name] = np.round(references[name], 5)
     both = np.all([np.isfinite(column) for column in gradients.values()], axis=0)
@@ -129,7 +164,7 @@ def data_block(
     ]
     reference_lines = [
         f"{row['quarter']},{row['start']},{row['from_quarter']},{row['observations']},"
-        f"{row['OOBAGRD3']:.5f},{row['OOBAGRD6']:.5f}"
+        f"{row['OOBAGRD3']:.5f},{row['OOBAGRD6']:.5f},{row['basis']}"
         for row in references
     ]
     vector_lines = [
@@ -151,9 +186,11 @@ def data_block(
             "}",
             "",
             "# observations in each quarter use its row: each gradient's median (K) over from_quarter's",
-            "# observations: its own quarter for history, the previous quarter from the release on",
+            "# observations: its own quarter for history, the previous quarter from the release on.",
+            "# basis: matched, over observations with matched sources (the calibration, from 2004); dwells,",
+            "# over every kadi dwell, from telemetry alone (before the calibration starts)",
             'REFERENCE_CSV = """\\',
-            "quarter,start,from_quarter,observations,OOBAGRD3,OOBAGRD6",
+            "quarter,start,from_quarter,observations,OOBAGRD3,OOBAGRD6,basis",
             *reference_lines,
             '"""',
             "",
@@ -170,7 +207,14 @@ def data_block(
 
 def main() -> None:
     inputs = Table.read(INPUTS_PATH, format="ascii.ecsv")
-    coefficients, sigmas, references, vectors = handoff_data(inputs)
+    early = (
+        Table.read(calibration.EARLY_REFERENCES_PATH, format="ascii.ecsv")
+        if calibration.EARLY_REFERENCES_PATH.exists()
+        else None
+    )
+    coefficients, sigmas, references, vectors = handoff_data(
+        inputs, early_references=early
+    )
     provenance = (
         f"from gradient_term_calibration_set.ecsv, made {inputs.meta['made']}, astromon database"
         f" {inputs.meta['database'].split('/')[-1]}"

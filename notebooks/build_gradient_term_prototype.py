@@ -70,10 +70,13 @@ code, the numbers and the test vectors. It needs only numpy and astropy.
 - The averaging window: `aca_corr_fid`'s fid time range, the dwell (as in the
   calibration), or the observation's GTI span. On obsid 23059 the fid-range
   and dwell means give terms within 0.0005".
-- The reference table starts at 2004Q1 for now, so observations before 2004
-  get no term. Rows back to 1999Q3 can be added: cheta's OOBAGRD3 and
-  OOBAGRD6 start at launch (1999:204). astromon has no observations before
-  2000-01-31, so the 1999 rows cannot be checked against X-ray positions.
+- The reference table starts at 1999Q3, the first quarter with gradient
+  telemetry (cheta's OOBAGRD3 and OOBAGRD6 start at launch, 1999:204). Rows
+  before 2004 (basis `dwells`) come from telemetry alone: the median over
+  every kadi dwell's mean, since the calibration's matched sources start in
+  2004. They are not yet checked against X-ray positions: astromon has
+  1,078 matched sources in 2000-2003 for that check, and no observations
+  before 2000-01-31, so 1999 cannot be checked.
 
 Below: the coefficients, the reference table, the test vectors, how to apply
 the term to the fid centroids, then the whole file.
@@ -200,8 +203,9 @@ markdown_references = """\
 One row per calendar quarter. Observations in that quarter use its OOBAGRD3
 and OOBAGRD6, in K, as ref3 and ref6. `gradient_term()` only looks up the row;
 how the row was made does not matter to it. `from_quarter` is the quarter
-whose observations made the row; `observations` is how many. For now the
-table starts at 2004Q1.
+whose observations made the row; `observations` is how many. `basis` is
+`matched` for rows from observations with matched sources (2004 on) and
+`dwells` for rows from every dwell's telemetry (1999Q3 to 2003Q4).
 """
 
 code_references = r"""
