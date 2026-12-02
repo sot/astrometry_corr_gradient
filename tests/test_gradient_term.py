@@ -44,9 +44,9 @@ def one_row_table() -> Table:
     )
 
 
-HAND_COEFFICIENTS = {
-    "dz": {"OOBAGRD3": 2.0, "OOBAGRD6": -10.0},
-    "dy": {"OOBAGRD3": 1.0, "OOBAGRD6": 0.0},
+HAND_COEFFICIENTS = {  # deg per K
+    "dz": {"OOBAGRD3": 4e-4, "OOBAGRD6": -2e-3},
+    "dy": {"OOBAGRD3": 3e-4, "OOBAGRD6": 0.0},
 }
 
 
@@ -66,9 +66,9 @@ def test_gradient_term_by_hand():
         one_row_table(),
         HAND_COEFFICIENTS,
     )
-    # dz: 2 x (0.3 - 0.1) - 10 x (0.04 - 0.05) = 0.5; dy: 1 x (0.3 - 0.1) = 0.2
-    assert term["dz"] == pytest.approx([0.5])
-    assert term["dy"] == pytest.approx([0.2])
+    # deg: dz 4e-4 x (0.3 - 0.1) - 2e-3 x (0.04 - 0.05) = 1e-4; dy 3e-4 x (0.3 - 0.1) = 6e-5
+    assert term["dz"] == pytest.approx([1e-4])
+    assert term["dy"] == pytest.approx([6e-5])
     assert not term["no_telemetry"][0]
     assert not term["no_reference"][0]
 
@@ -80,7 +80,7 @@ def test_gradient_term_is_zero_and_flagged_without_telemetry_or_a_table_row():
         one_row_table(),
         HAND_COEFFICIENTS,
     )
-    assert term["dz"] == pytest.approx([0.5, 0.0, 0.0])
+    assert term["dz"] == pytest.approx([1e-4, 0.0, 0.0])
     assert term["no_telemetry"].tolist() == [False, True, False]
     assert term["no_reference"].tolist() == [False, False, True]
 
@@ -92,7 +92,7 @@ def test_gradient_term_takes_single_values():
         one_row_table(),
         HAND_COEFFICIENTS,
     )
-    assert term["dz"] == pytest.approx([0.5])
+    assert term["dz"] == pytest.approx([1e-4])
 
 
 def test_gradient_term_needs_both_gradients():
@@ -105,16 +105,16 @@ def test_gradient_term_needs_both_gradients():
         )
 
 
-def test_fid_centroid_shift_is_dy_on_ang_y_and_dz_on_ang_z_in_degrees():
+def test_fid_centroid_shift_is_the_term_itself_dy_on_ang_y_and_dz_on_ang_z():
     shift = fid_centroid_shift(
         ["2024-08-01 00:00:00"],
         {"OOBAGRD3": [0.3], "OOBAGRD6": [0.04]},
         one_row_table(),
         HAND_COEFFICIENTS,
     )
-    # the terms of test_gradient_term_by_hand: dy 0.2", dz 0.5"
-    assert shift["ang_y_sm"] == pytest.approx([0.2 / 3600])
-    assert shift["ang_z_sm"] == pytest.approx([0.5 / 3600])
+    # the terms of test_gradient_term_by_hand, already in degrees: dy 6e-5, dz 1e-4
+    assert shift["ang_y_sm"] == pytest.approx([6e-5])
+    assert shift["ang_z_sm"] == pytest.approx([1e-4])
     assert not shift["no_telemetry"][0]
     assert not shift["no_reference"][0]
 
@@ -126,7 +126,7 @@ def test_fid_centroid_shift_is_zero_and_flagged_where_the_term_is():
         one_row_table(),
         HAND_COEFFICIENTS,
     )
-    assert shift["ang_z_sm"] == pytest.approx([0.5 / 3600, 0.0, 0.0])
+    assert shift["ang_z_sm"] == pytest.approx([1e-4, 0.0, 0.0])
     assert shift["no_telemetry"].tolist() == [False, True, False]
     assert shift["no_reference"].tolist() == [False, False, True]
 
@@ -181,17 +181,23 @@ def test_embedded_coefficients_cover_both_axes_and_gradients():
         assert set(by_gradient) == set(GRADIENT_MSIDS)
 
 
+def test_embedded_coefficients_are_in_degrees_per_kelvin():
+    # as PERIFIDCORR's: about 1e-4 to 4e-3 deg per K; arcsec per K would be 3600 times larger
+    for by_gradient in COEFFICIENTS.values():
+        assert all(1e-6 < abs(value) < 1e-2 for value in by_gradient.values())
+
+
 def test_coefficients_per_sigma_is_each_coefficient_times_its_sigma():
     per_sigma = coefficients_per_sigma(
         HAND_COEFFICIENTS, {"OOBAGRD3": 0.1, "OOBAGRD6": 0.01}
     )
-    assert per_sigma["dz"]["OOBAGRD3"] == pytest.approx(0.2)
-    assert per_sigma["dz"]["OOBAGRD6"] == pytest.approx(-0.1)
-    assert per_sigma["dy"]["OOBAGRD3"] == pytest.approx(0.1)
+    assert per_sigma["dz"]["OOBAGRD3"] == pytest.approx(4e-5)
+    assert per_sigma["dz"]["OOBAGRD6"] == pytest.approx(-2e-5)
+    assert per_sigma["dy"]["OOBAGRD3"] == pytest.approx(3e-5)
 
 
 def test_normalized_form_gives_the_same_term():
-    # k x (gradient - reference) / sigma, with k in arcsec per sigma, is the same term
+    # k x (gradient - reference) / sigma, with k in deg per sigma, is the same term
     first = vector_table()[0]
     references = reference_table()
     row = references[list(references["quarter"]).index(first["date"][:4] + "Q2")]
@@ -217,7 +223,8 @@ def test_embedded_test_vectors_reproduce():
         vectors["date"], {name: vectors[name] for name in GRADIENT_MSIDS}
     )
     for axis_name in ("dz", "dy"):
-        assert np.allclose(term[axis_name], vectors[axis_name], rtol=0, atol=1e-4)
+        assert str(vectors[axis_name].unit) == "deg"
+        assert np.allclose(term[axis_name], vectors[axis_name], rtol=0, atol=1e-9)
     reasons = np.where(
         term["no_telemetry"],
         "no telemetry",

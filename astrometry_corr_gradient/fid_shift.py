@@ -13,10 +13,10 @@ against the quarter's reference instead of the observation's own mean. It is
 one constant per observation, subtracted from every row of every good fid
 slot::
 
-    ang_y_sm -= (c_dy3 * (mean G3 - ref3) + c_dy6 * (mean G6 - ref6)) / 3600
-    ang_z_sm -= (c_dz3 * (mean G3 - ref3) + c_dz6 * (mean G6 - ref6)) / 3600
+    ang_y_sm -= c_dy3 * (mean G3 - ref3) + c_dy6 * (mean G6 - ref6)
+    ang_z_sm -= c_dz3 * (mean G3 - ref3) + c_dz6 * (mean G6 - ref6)
 
-with the coefficients and references of ``gradient_term``
+with the coefficients (deg per K, as peri_y_grd3 and the rest) and references of ``gradient_term``
 (``gradient_term.fid_centroid_shift()``). dy goes with ang_y and dz with
 ang_z, with the same sign: on obsid 23059 the new aspect solution moved
 events by 0.997 times minus the term on both axes (``predicted_event_shift()``,
@@ -136,7 +136,7 @@ def mean_gradients(
 
 
 def fid_shift(date: str, means: dict[str, float]) -> dict:
-    """This observation's gradient term (arcsec) and the matching fid shift (deg).
+    """This observation's fid shift: the gradient term in degrees, and in arcsec for the logs.
 
     Raises
     ------
@@ -181,12 +181,12 @@ def apply_fid_shift(
         )
         header = table.header
         header["GTRM_DY"] = (
-            shift["dy_arcsec"],
-            "[arcsec] gradient term dy, off ang_y_sm",
+            shift["ang_y_deg"],
+            "[deg] gradient term dy, off ang_y_sm",
         )
         header["GTRM_DZ"] = (
-            shift["dz_arcsec"],
-            "[arcsec] gradient term dz, off ang_z_sm",
+            shift["ang_z_deg"],
+            "[deg] gradient term dz, off ang_z_sm",
         )
         header["GTRM_QTR"] = (shift["quarter"], "gradient term reference quarter")
         header["HISTORY"] = (

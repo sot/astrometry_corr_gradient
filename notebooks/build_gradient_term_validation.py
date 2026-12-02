@@ -142,7 +142,7 @@ assert list(gradient_term.vector_table()["obsid"]) == list(vectors["obsid"])
 print(
     "the module's coefficients, sigmas, reference table and test vectors match a fresh fit from the calibration set"
 )
-print("coefficients (arcsec per K):", gradient_term.COEFFICIENTS)
+print("coefficients (deg per K):", gradient_term.COEFFICIENTS)
 print("sigmas (K):", gradient_term.SIGMAS)
 """
 
@@ -262,8 +262,8 @@ terms = {
 VERSIONS = {}
 for scheme in ("plan", "lagging throughout"):
     VERSIONS[f"{scheme}: CALALIGN alone"] = calaligns[scheme]
-    VERSIONS[f"{scheme}: CALALIGN + term"] = {
-        axis_name: calaligns[scheme][axis_name] - terms[scheme][axis_name]
+    VERSIONS[f"{scheme}: CALALIGN + term"] = {  # the term is in deg, the offsets arcsec
+        axis_name: calaligns[scheme][axis_name] - 3600 * terms[scheme][axis_name]
         for axis_name in AXES
     }
 for by_axis in VERSIONS.values():

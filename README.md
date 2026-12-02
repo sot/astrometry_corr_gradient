@@ -9,8 +9,9 @@ calibration that makes them from an astromon database.
 term = c3 * (OOBAGRD3 - OOBAGRD3 reference) + c6 * (OOBAGRD6 - OOBAGRD6 reference)
 ```
 
-The term is the expected X-ray minus catalog offset, in arcsec; subtract it
-from the X-ray position's dz and dy. The references are one pair per calendar
+The term is the expected X-ray minus catalog offset, in degrees (the
+coefficients are deg per K, as the periscope correction's in CALALIGN's
+PERIFIDCORR); subtract it from the X-ray position's dz and dy. The references are one pair per calendar
 quarter.
 
 ## What is where

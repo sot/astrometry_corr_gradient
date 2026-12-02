@@ -14,7 +14,7 @@ Four steps, each a function:
    observation's OOBAGRD3 and OOBAGRD6 averaged over its dwell, bad telemetry
    masked, and what today's CALDB adds to each offset. One row per source, in
    time order.
-4. ``solve()``: the coefficients, sigmas and reference table, with the
+4. ``solve()``: the coefficients (deg per K), sigmas and reference table, with the
    functions just before it (``quarter_references()``, ``fit_coefficients()``,
    ``within_quarter_sigma()``).
 
@@ -327,7 +327,7 @@ def quarter_references(
 def fit_coefficients(
     quarters: np.ndarray, offset: np.ndarray, gradients: dict
 ) -> dict[str, float]:
-    """One axis's coefficients (arcsec per K), fit within calendar quarters. Done once; not part of processing.
+    """One axis's coefficients, in the offset's units per K, fit within calendar quarters. Not part of processing.
 
     One row per matched source. Each quarter's mean is taken out of the offset
     and of both gradients, then one least-squares fit with no intercept, so the
@@ -380,9 +380,11 @@ def within_quarter_sigma(quarters: np.ndarray, values: np.ndarray) -> float:
 def solve(
     calibration: Table, last_complete_quarter: int, lagging_from: int | None
 ) -> tuple[dict, dict, Table]:
-    """Step 4: the coefficients (arcsec per K), sigmas (K) and reference table, unrounded.
+    """Step 4: the coefficients (deg per K), sigmas (K) and reference table, unrounded.
 
-    The coefficients and sigmas use every source with both gradients; the
+    The coefficients are fit on the offsets in arcsec, then given in deg per K,
+    as aca_corr_fid applies them to the fid angles (as CALALIGN's PERIFIDCORR
+    coefficients). The coefficients and sigmas use every source with both gradients; the
     references use one value per observation (its sources share its gradients).
     ``last_complete_quarter`` and ``lagging_from`` are as for
     ``quarter_references()``.
@@ -390,9 +392,14 @@ def solve(
     quarters = quarter_index(np.asarray(calibration["date"]).astype(str))
     gradients = {name: np.asarray(calibration[name], float) for name in GRADIENT_MSIDS}
     coefficients = {
-        axis_name: fit_coefficients(
-            quarters, np.asarray(calibration[f"{axis_name}_rebased"], float), gradients
-        )
+        axis_name: {
+            name: arcsec_per_kelvin / 3600
+            for name, arcsec_per_kelvin in fit_coefficients(
+                quarters,
+                np.asarray(calibration[f"{axis_name}_rebased"], float),
+                gradients,
+            ).items()
+        }
         for axis_name in AXES
     }
     both = np.all([np.isfinite(column) for column in gradients.values()], axis=0)

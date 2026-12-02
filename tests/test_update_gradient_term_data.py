@@ -53,7 +53,8 @@ def test_handoff_data_covers_the_quarter_now_filling_and_its_vectors_reproduce()
     # complete quarters use their own median; the quarter now filling lags
     assert list(references["quarter"]) == ["2008Q1", "2008Q2", "2008Q3", "2008Q4"]
     assert list(references["from_quarter"]) == ["2008Q1", "2008Q2", "2008Q3", "2008Q3"]
-    assert coefficients["dz"]["OOBAGRD3"] == pytest.approx(0.5, abs=0.1)
+    # the made-up offsets are in arcsec; the coefficients come out in deg per K
+    assert coefficients["dz"]["OOBAGRD3"] == pytest.approx(0.5 / 3600, abs=0.1 / 3600)
     # the made-up gradients swing by 0.1 and 0.007 K inside each quarter
     assert sigmas["OOBAGRD3"] == pytest.approx(0.1, abs=0.04)
     assert sigmas["OOBAGRD6"] == pytest.approx(0.007, abs=0.003)
@@ -65,7 +66,7 @@ def test_handoff_data_covers_the_quarter_now_filling_and_its_vectors_reproduce()
         coefficients,
     )
     for axis_name in gradient_term.AXES:
-        assert np.allclose(term[axis_name], vectors[axis_name], rtol=0, atol=1e-4)
+        assert np.allclose(term[axis_name], vectors[axis_name], rtol=0, atol=1e-9)
 
 
 def test_data_block_reads_back_as_the_same_data():
@@ -82,4 +83,4 @@ def test_data_block_reads_back_as_the_same_data():
     assert np.allclose(written["OOBAGRD3"], references["OOBAGRD3"], rtol=0, atol=1e-5)
     written_vectors = Table.read(namespace["TEST_VECTOR_CSV"], format="ascii.csv")
     assert list(written_vectors["obsid"]) == list(vectors["obsid"])
-    assert np.allclose(written_vectors["dz"], vectors["dz"], rtol=0, atol=1e-4)
+    assert np.allclose(written_vectors["dz"], vectors["dz"], rtol=0, atol=1e-9)

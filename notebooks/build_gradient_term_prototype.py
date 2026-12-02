@@ -49,15 +49,17 @@ code, the numbers and the test vectors. It needs only numpy and astropy.
    periscope correction. The calibration averaged them over the dwell (from
    the end of its maneuver to the start of the next), with telemetry in safing
    intervals masked.
-2. **Coefficients:** c3 and c6 for the axis, below.
+2. **Coefficients:** c3 and c6 for the axis, below, in deg per K, as the
+   periscope correction's (CALALIGN's PERIFIDCORR).
 3. **References:** ref3 and ref6, from the reference table's row for the
    calendar quarter (UTC) of the observation's start time (DATE-OBS). They
    remove the drift that fixed coefficients would otherwise give over the
    mission; see below.
-4. **Result:** the term in arcsec, the expected X-ray minus catalog offset. The
-   corrected offset is the observed one minus the term.
-5. **Apply:** in `aca_corr_fid`, subtract the term, in degrees, from every good
-   fid centroid: `ang_y_sm -= term_dy / 3600`, `ang_z_sm -= term_dz / 3600`.
+4. **Result:** the term in degrees, the expected X-ray minus catalog offset
+   (times 3600 for arcsec). The corrected offset is the observed one minus
+   the term.
+5. **Apply:** in `aca_corr_fid`, subtract the term from every good fid
+   centroid, both in degrees: `ang_y_sm -= term_dy`, `ang_z_sm -= term_dz`.
    Details and a test below.
 6. **No term** if a gradient is missing or the quarter has no row: the term is
    0 and the observation is flagged.
@@ -115,25 +117,27 @@ Two ways to write the same term:
 
 **ref3** and **ref6** are the quarter's references, from the table below.
 **s** is how much each gradient typically moves inside a quarter. **k** = c x s
-is the arcsec for that typical move, so the two gradients compare directly.
+is the degrees for that typical move (also shown in arcsec), so the two
+gradients compare directly.
 """
 
 code_coefficients = r"""
 per_sigma = gradient_term.coefficients_per_sigma()
-header = "| axis | gradient | c (arcsec per K) | s (K) | k (arcsec per sigma) |"
+header = "| axis | gradient | c (deg per K) | s (K) | k (deg per sigma) | k (arcsec per sigma) |"
 rows = [
-    f"| {axis_name} | {name} | {gradient_term.COEFFICIENTS[axis_name][name]}"
-    f" | {gradient_term.SIGMAS[name]} | {per_sigma[axis_name][name]:.4f} |"
+    f"| {axis_name} | {name} | {gradient_term.COEFFICIENTS[axis_name][name]:.4e}"
+    f" | {gradient_term.SIGMAS[name]} | {per_sigma[axis_name][name]:.3e}"
+    f" | {3600 * per_sigma[axis_name][name]:.4f} |"
     for axis_name in gradient_term.AXES
     for name in gradient_term.GRADIENT_MSIDS
 ]
-display(Markdown("\n".join([header, "|---|---|---|---|---|", *rows])))
+display(Markdown("\n".join([header, "|---|---|---|---|---|---|", *rows])))
 print("COEFFICIENTS =", gradient_term.COEFFICIENTS)
 print("SIGMAS =", gradient_term.SIGMAS)
 print(
-    "per sigma =",
+    "per sigma (deg) =",
     {
-        axis_name: {name: round(k, 4) for name, k in by_gradient.items()}
+        axis_name: {name: float(f"{k:.4e}") for name, k in by_gradient.items()}
         for axis_name, by_gradient in per_sigma.items()
     },
 )
@@ -177,7 +181,8 @@ references = gradient_term.reference_table()
 drift = references["quarter", "OOBAGRD3", "OOBAGRD6"]
 for axis_name in gradient_term.AXES:
     drift[f"{axis_name} drift"] = np.round(
-        sum(
+        3600  # deg to arcsec
+        * sum(
             gradient_term.COEFFICIENTS[axis_name][name]
             * np.asarray(references[name], float)
             for name in gradient_term.GRADIENT_MSIDS
@@ -206,7 +211,7 @@ gradient_term.reference_table().pprint(max_lines=-1, max_width=-1)
 markdown_vectors = """\
 ## Test vectors
 
-Real observations and the term each should get, in arcsec, next to what
+Real observations and the term each should get, in degrees, next to what
 `gradient_term()` gives. The last one has no telemetry, so it gets no term.
 Any other implementation should match these too.
 """
@@ -217,8 +222,10 @@ term = gradient_term.gradient_term(
     vectors["date"], {name: vectors[name] for name in gradient_term.GRADIENT_MSIDS}
 )
 for axis_name in gradient_term.AXES:
-    vectors[f"{axis_name} computed"] = np.round(term[axis_name], 4)
-    vectors[f"{axis_name} computed"].unit = "arcsec"
+    vectors[f"{axis_name} computed"] = term[axis_name]
+    vectors[f"{axis_name} computed"].unit = "deg"
+    for name in (axis_name, f"{axis_name} computed"):
+        vectors[name].format = ".4e"
 vectors.pprint(max_width=-1)
 """
 
@@ -242,8 +249,8 @@ observation. It needs the periscope correction's mean gradients, so it applies
 wherever the periscope correction does, HRC included:
 
 ```
-ang_y_sm -= term_dy / 3600
-ang_z_sm -= term_dz / 3600
+ang_y_sm -= term_dy
+ang_z_sm -= term_dz
 ```
 
 - **Axes and sign:** dy goes with `ang_y_sm` and dz with `ang_z_sm`, with the
@@ -260,7 +267,7 @@ ang_z_sm -= term_dz / 3600
 With the periscope correction, each good fid centroid becomes
 
 ```
-ang_y_sm -= peri_y_grd3 * (G3(t) - mean G3) + peri_y_grd6 * (G6(t) - mean G6) + term_dy / 3600
+ang_y_sm -= peri_y_grd3 * (G3(t) - mean G3) + peri_y_grd6 * (G6(t) - mean G6) + term_dy
 ```
 
 and likewise `ang_z_sm` with the z coefficients and `term_dz`. The periscope
@@ -336,7 +343,7 @@ def gradient_term_fid_correction(
         index = np.arange(len(values))
         means[name] = float(np.mean(np.interp(index, index[good], values[good])))
 
-    # 3. NEW: the term (arcsec) and the fid shift (deg), once per aspect
+    # 3. NEW: the term, which is the fid shift (deg), once per aspect
     #    interval: COEFFICIENTS, and the reference table's row for DATE-OBS's
     #    calendar quarter (UTC).
     shift = gradient_term.fid_centroid_shift(date_obs, means)
@@ -353,7 +360,7 @@ def gradient_term_fid_correction(
     # 4. NEW: subtract it from every row of every good fid slot, whatever its
     #    algorithm or status (as the other two corrections do), after the
     #    periscope correction. In aca_corr_fid's row loop:
-    #    acacent.ang_y_sm -= (float)(term_dy / 3600.0), and likewise z.
+    #    acacent.ang_y_sm -= (float)term_dy, and likewise z.
     corrected = acacent.copy()
     new_y, new_z = gradient_term.shift_fid_centroids(
         acacent["slot"],
@@ -375,8 +382,8 @@ def gradient_term_fid_correction(
         "means": means,
         "references": {name: float(row[name]) for name in gradient_term.GRADIENT_MSIDS},
         "quarter": f"{quarter // 4}Q{quarter % 4 + 1}",
-        "term_dy": shift_y_deg * 3600,
-        "term_dz": shift_z_deg * 3600,
+        "term_dy": shift_y_deg,  # deg
+        "term_dz": shift_z_deg,
         "shift_y_deg": shift_y_deg,
         "shift_z_deg": shift_z_deg,
         "rows_shifted": int(np.isin(acacent["slot"], good_fid_slots).sum()),
@@ -387,19 +394,19 @@ markdown_c = """\
 ### What changes in `aca_corr_fid`
 
 In `apply_centroid_correction()`, steps 3 and 4 above. `c_dy3` is
-`COEFFICIENTS["dy"]["OOBAGRD3"]` (and so on), and `ref3`, `ref6` are OOBAGRD3
+`COEFFICIENTS["dy"]["OOBAGRD3"]` (and so on, deg per K), and `ref3`, `ref6` are OOBAGRD3
 and OOBAGRD6 from the reference table's row for the quarter:
 
 ```c
-/* once, before the row loop: the gradient term (arcsec) */
+/* once, before the row loop: the gradient term (deg) */
 double g3 = info->obcinfo.meanGradient3 - ref3;
 double g6 = info->obcinfo.meanGradient6 - ref6;
 double term_dy = c_dy3 * g3 + c_dy6 * g6;
 double term_dz = c_dz3 * g3 + c_dz6 * g6;
 
 /* each row of a good fid slot, after the periscope correction */
-acacent.ang_y_sm -= (float)(term_dy / 3600.0);
-acacent.ang_z_sm -= (float)(term_dz / 3600.0);
+acacent.ang_y_sm -= (float)term_dy;
+acacent.ang_z_sm -= (float)term_dz;
 ```
 
 - **Already in `aca_corr_fid`:** the good fid slots (`info->datndx`), the fid
@@ -506,7 +513,7 @@ have the term, so none is corrected twice.
 | Keyword | Value | Why |
 |---|---|---|
 | `GTRMAPP` | `APPLIED`, or why not: `NOREF` (no reference row), `NOTELEM` (no mean gradients), `NOFIDS` (no normal fid centroids), `OFF` (turned off) | Tells "no term" from a term of 0 |
-| `GTRM_DY`, `GTRM_DZ` | The term, arcsec | What was applied; the fid shift is this / 3600, in degrees |
+| `GTRM_DY`, `GTRM_DZ` | The term, deg | What was applied: the fid shift itself |
 | `GTRM_G3`, `GTRM_G6` | The mean gradients used, K | To check or redo the term without the OBC files |
 | `GTRM_R3`, `GTRM_R6` | The reference values used, K | The same, and in case a table row is revised |
 | `GTRM_QTR` | The reference quarter, such as `2020Q4` | Which row |
@@ -538,8 +545,8 @@ def suggested_header(record: dict, version: str) -> fits.Header:
     header = fits.Header()
     header["GTRMAPP"] = (record["status"], "gradient absolute corr applied")
     if record["applied"]:
-        header["GTRM_DY"] = (round(record["term_dy"], 4), "[arcsec] gradient term dy")
-        header["GTRM_DZ"] = (round(record["term_dz"], 4), "[arcsec] gradient term dz")
+        header["GTRM_DY"] = (round(record["term_dy"], 10), "[deg] gradient term dy")
+        header["GTRM_DZ"] = (round(record["term_dz"], 10), "[deg] gradient term dz")
         for number, name in zip("36", gradient_term.GRADIENT_MSIDS, strict=True):
             header[f"GTRM_G{number}"] = (
                 round(record["means"][name], 6),

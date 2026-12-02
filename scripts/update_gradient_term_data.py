@@ -32,6 +32,15 @@ RELEASE_QUARTER = "2026Q4"
 TEST_QUARTERS = ("2008Q2", "2012Q3", "2016Q4", "2022Q4", "2025Q3", "2026Q4")
 
 
+def significant(value: float) -> float:
+    """``value`` kept to 5 significant figures, exactly as the data section writes it.
+
+    >>> significant(0.47496 / 3600)
+    0.00013193
+    """
+    return float(f"{value:.4e}")
+
+
 def handoff_data(
     inputs: Table,
     test_quarters: tuple[str, ...] = TEST_QUARTERS,
@@ -39,8 +48,9 @@ def handoff_data(
 ) -> tuple[dict, dict, Table, Table]:
     """The coefficients, the sigmas, the reference table and the test vectors, as the module holds them.
 
-    The coefficients are rounded to 3 decimals, the sigmas and the references
-    to 5, and the test vectors' terms are computed from those rounded values.
+    The coefficients (deg per K) are rounded to 5 significant figures, the
+    sigmas and the references to 5 decimals, and the test vectors' terms (deg)
+    are computed from those rounded values and kept to 5 significant figures.
     The sigmas use the same sources as the coefficients (every matched source
     with both gradients). Quarters before ``lagging_from`` use their own
     median, later ones the previous quarter's; the export's own quarter
@@ -61,7 +71,7 @@ def handoff_data(
         lagging_from=module.label_index(lagging_from),
     )
     coefficients = {
-        axis_name: {name: round(k, 3) for name, k in by_gradient.items()}
+        axis_name: {name: significant(k) for name, k in by_gradient.items()}
         for axis_name, by_gradient in fitted.items()
     }
     sigmas = {name: round(sigma, 5) for name, sigma in fitted_sigmas.items()}
@@ -92,7 +102,7 @@ def handoff_data(
         coefficients,
     )
     for axis_name in module.AXES:
-        vectors[axis_name] = np.round(term[axis_name], 4)
+        vectors[axis_name] = [significant(value) for value in term[axis_name]]
     vectors["no_term"] = np.where(
         term["no_telemetry"],
         "no telemetry",
@@ -111,7 +121,9 @@ def data_block(
     """The module's data section, as Python source."""
     coefficient_lines = [
         f'    "{axis_name}": {{'
-        + ", ".join(f'"{name}": {by_gradient[name]}' for name in module.GRADIENT_MSIDS)
+        + ", ".join(
+            f'"{name}": {by_gradient[name]:.4e}' for name in module.GRADIENT_MSIDS
+        )
         + "},"
         for axis_name, by_gradient in coefficients.items()
     ]
@@ -122,7 +134,7 @@ def data_block(
     ]
     vector_lines = [
         f"{row['obsid']},{row['date']},{row['OOBAGRD3']:.5f},{row['OOBAGRD6']:.5f},"
-        f"{row['dz']:.4f},{row['dy']:.4f},{row['no_term']}"
+        f"{row['dz']:.4e},{row['dy']:.4e},{row['no_term']}"
         for row in vectors
     ]
     return "\n".join(
@@ -130,7 +142,7 @@ def data_block(
             f"{DATA_MARKER} written by scripts/update_gradient_term_data.py, not by hand ----",
             f"# {provenance}",
             "",
-            "COEFFICIENTS = {  # arcsec per K of each gradient",
+            "COEFFICIENTS = {  # deg per K of each gradient, as CALALIGN's PERIFIDCORR",
             *coefficient_lines,
             "}",
             "",
@@ -145,7 +157,7 @@ def data_block(
             *reference_lines,
             '"""',
             "",
-            "# matched observations, their gradients (K) and the dz and dy terms they get (arcsec); the last",
+            "# matched observations, their gradients (K) and the dz and dy terms they get (deg); the last",
             "# one gets no term",
             'TEST_VECTOR_CSV = """\\',
             "obsid,date,OOBAGRD3,OOBAGRD6,dz,dy,no_term",
@@ -173,7 +185,7 @@ def main() -> None:
         f"wrote {len(references)} quarters ({references['quarter'][0]} to {references['quarter'][-1]})"
     )
     print(f"and {len(vectors)} test vectors into {MODULE_PATH}")
-    print("coefficients (arcsec per K):", coefficients)
+    print("coefficients (deg per K):", coefficients)
     print("sigmas (K):", sigmas)
 
 

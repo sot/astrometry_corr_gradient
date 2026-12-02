@@ -151,10 +151,10 @@ def test_fid_shift_is_the_gradient_term_in_degrees():
     means = {"OOBAGRD3": -0.26719, "OOBAGRD6": 0.14234}
     expected = gradient_term.gradient_term(DATE, means)
     shift = fid_shift(DATE, means)
-    assert shift["dy_arcsec"] == pytest.approx(expected["dy"][0])
-    assert shift["dz_arcsec"] == pytest.approx(expected["dz"][0])
-    assert shift["ang_y_deg"] == pytest.approx(expected["dy"][0] / 3600)
-    assert shift["ang_z_deg"] == pytest.approx(expected["dz"][0] / 3600)
+    assert shift["ang_y_deg"] == pytest.approx(expected["dy"][0])
+    assert shift["ang_z_deg"] == pytest.approx(expected["dz"][0])
+    assert shift["dy_arcsec"] == pytest.approx(expected["dy"][0] * 3600)
+    assert shift["dz_arcsec"] == pytest.approx(expected["dz"][0] * 3600)
     assert shift["quarter"] == "2025Q3"
 
 
@@ -189,8 +189,8 @@ def test_apply_fid_shift_moves_fid_rows_only_and_records_it(tmp_path):
         assert (
             data["ang_y_sm"].dtype.kind == "f" and data["ang_y_sm"].dtype.itemsize == 4
         )
-        assert header["GTRM_DY"] == pytest.approx(0.36)
-        assert header["GTRM_DZ"] == pytest.approx(-0.72)
+        assert header["GTRM_DY"] == pytest.approx(1e-4)  # deg, as ang_y_sm
+        assert header["GTRM_DZ"] == pytest.approx(-2e-4)
         assert any("gradient term" in str(line) for line in header["HISTORY"])
     with fits.open(tmp_path / "acen.fits") as hdus:
         assert hdus[1].data["ang_y_sm"][0] == pytest.approx(

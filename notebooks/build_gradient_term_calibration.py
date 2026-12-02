@@ -235,8 +235,8 @@ for axis_name in gradient_term.AXES:
             {
                 "axis": axis_name,
                 "gradient": name,
-                "c now (arcsec per K)": round(coefficients[axis_name][name], 3),
-                "c in the module": gradient_term.COEFFICIENTS[axis_name][name],
+                "c now (deg per K)": f"{coefficients[axis_name][name]:.4e}",
+                "c in the module": f"{gradient_term.COEFFICIENTS[axis_name][name]:.4e}",
                 "s now (K)": round(sigmas[name], 5),
                 "s in the module": gradient_term.SIGMAS[name],
             }

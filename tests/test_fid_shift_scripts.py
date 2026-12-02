@@ -64,15 +64,11 @@ def test_shift_fids_in_place_keeps_the_original_and_shifts_the_fids(pipeline_fil
         assert list(hdus[1].data["ang_y_sm"]) == pytest.approx([0.4, 0.4, 0.1])
     with fits.open(pipeline_files["acacent"]) as hdus:
         data = hdus[1].data
-        assert data["ang_y_sm"][:2] == pytest.approx(
-            0.4 - term["dy"][0] / 3600, abs=1e-7
-        )
-        assert data["ang_z_sm"][:2] == pytest.approx(
-            0.6 - term["dz"][0] / 3600, abs=1e-7
-        )
+        assert data["ang_y_sm"][:2] == pytest.approx(0.4 - term["dy"][0], abs=1e-7)
+        assert data["ang_z_sm"][:2] == pytest.approx(0.6 - term["dz"][0], abs=1e-7)
         assert data["ang_y_sm"][2] == pytest.approx(0.1)  # the star slot
         # the OBC file holds float32 gradients, as the real ones do
-        assert hdus[1].header["GTRM_DY"] == pytest.approx(term["dy"][0], abs=1e-6)
+        assert hdus[1].header["GTRM_DY"] == pytest.approx(term["dy"][0], abs=1e-10)
 
 
 def test_shift_fids_dry_run_changes_nothing(pipeline_files, tmp_path):

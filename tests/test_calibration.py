@@ -164,8 +164,10 @@ def test_solve_uses_the_gradient_term_functions():
     coefficients, sigmas, references = solve(
         table, last_complete_quarter=2008 * 4 + 2, lagging_from=2008 * 4 + 3
     )
+    # the fit is in arcsec per K (the offsets are arcsec); solve gives deg per K
+    fitted = fit_coefficients(quarters, np.asarray(table["dz_rebased"]), gradients)
     assert coefficients["dz"] == pytest.approx(
-        fit_coefficients(quarters, np.asarray(table["dz_rebased"]), gradients)
+        {name: value / 3600 for name, value in fitted.items()}
     )
     assert sigmas["OOBAGRD6"] == pytest.approx(
         within_quarter_sigma(quarters, gradients["OOBAGRD6"])

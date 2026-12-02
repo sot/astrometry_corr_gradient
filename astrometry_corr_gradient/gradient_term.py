@@ -14,7 +14,8 @@ What to implement, for each observation, on each axis (dz and dy)::
   calibration averaged cheta's 5-minute means over the dwell (from the end of
   its maneuver to the start of the next), with telemetry in safing intervals
   masked.
-- c3, c6: ``COEFFICIENTS``, arcsec per K. One pair per axis for the whole
+- c3, c6: ``COEFFICIENTS``, deg per K, as the periscope correction's
+  coefficients in CALALIGN's PERIFIDCORR. One pair per axis for the whole
   mission.
 - ref3, ref6: the row of ``reference_table()`` for the calendar quarter (UTC)
   of the observation's start time (DATE-OBS): each gradient's median over a
@@ -23,19 +24,19 @@ What to implement, for each observation, on each axis (dz and dy)::
   dy and 2" in dz since 2004). Subtracting the quarter's references removes
   that drift: the correction's median over a quarter is close to zero, and
   each quarter's median offset stays where CALALIGN puts it.
-- The term is in arcsec: the expected X-ray minus catalog offset. The
-  corrected offset is the observed one minus the term.
+- The term is in degrees: the expected X-ray minus catalog offset (times 3600
+  for arcsec). The corrected offset is the observed one minus the term.
 - No term if a gradient is missing or the table has no row for the quarter:
   the term is 0 and the observation is flagged.
 - Check an implementation against ``vector_table()``, the test vectors.
 
 Applying it: shift the fid centroids. In ``aca_corr_fid`` (ds15
 ``tool_functions.c``, ``apply_centroid_correction()``), after the thermal and
-periscope corrections, subtract the term, in degrees, from every row of every
-good fid slot::
+periscope corrections, subtract the term from every row of every good fid
+slot; both are in degrees::
 
-    ang_y_sm -= term_dy / 3600
-    ang_z_sm -= term_dz / 3600
+    ang_y_sm -= term_dy
+    ang_z_sm -= term_dz
 
 - dy goes with ang_y_sm and dz with ang_z_sm, with the same sign.
   ``fid_centroid_shift()`` gives the two numbers.
@@ -47,7 +48,7 @@ good fid slot::
 - With the periscope correction, each good fid centroid becomes::
 
       ang_y_sm -= peri_y_grd3 * (G3(t) - mean G3) + peri_y_grd6 * (G6(t) - mean G6)
-                  + term_dy / 3600
+                  + term_dy
 
   and likewise ang_z_sm with the z coefficients and term_dz. The periscope
   correction removes how the gradients change during the observation; the
@@ -64,7 +65,7 @@ The same term, normalized::
 
 - s3, s6: ``SIGMAS``, how much each gradient typically moves inside a calendar
   quarter, in K.
-- k3, k6: ``coefficients_per_sigma()``, c x s: the arcsec for that typical
+- k3, k6: ``coefficients_per_sigma()``, c x s: the degrees for that typical
   move, so the two gradients compare directly.
 
 Still open:
@@ -91,7 +92,7 @@ The first test vector:
 
 >>> first = vector_table()[0]
 >>> term = gradient_term(first["date"], {name: first[name] for name in GRADIENT_MSIDS})
->>> bool(abs(term["dz"][0] - first["dz"]) < 1e-4 and abs(term["dy"][0] - first["dy"]) < 1e-4)
+>>> bool(abs(term["dz"][0] - first["dz"]) < 1e-9 and abs(term["dy"][0] - first["dy"]) < 1e-9)
 True
 """
 
@@ -135,12 +136,12 @@ def reference_table() -> Table:
 
 
 def vector_table() -> Table:
-    """The test vectors: observations, their gradients (K), and the dz and dy terms they get (arcsec)."""
+    """The test vectors: observations, their gradients (K), and the dz and dy terms they get (deg)."""
     table = Table.read(TEST_VECTOR_CSV, format="ascii.csv")
     for name in GRADIENT_MSIDS:
         table[name].unit = "K"
     for axis_name in AXES:
-        table[axis_name].unit = "arcsec"
+        table[axis_name].unit = "deg"
     return table
 
 
@@ -150,7 +151,7 @@ def gradient_term(
     references: Table | None = None,
     coefficients: dict | None = None,
 ) -> dict[str, np.ndarray]:
-    """The gradient term for each observation (arcsec), and why it is zero where it is.
+    """The gradient term for each observation (deg), and why it is zero where it is.
 
     Parameters
     ----------
@@ -162,12 +163,12 @@ def gradient_term(
     references : astropy.table.Table, optional
         The reference table; the embedded one (``reference_table()``) by default.
     coefficients : dict, optional
-        Arcsec per K by axis and gradient; ``COEFFICIENTS`` by default.
+        Deg per K by axis and gradient; ``COEFFICIENTS`` by default.
 
     Returns
     -------
     dict
-        ``dz`` and ``dy`` (subtract them from the X-ray position), and two flags:
+        ``dz`` and ``dy`` in degrees (subtract them from the X-ray position), and two flags:
         ``no_telemetry`` (a gradient is not finite) and ``no_reference`` (the
         table has no row for the observation's quarter). Flagged observations get 0.
 
@@ -219,19 +220,19 @@ def fid_centroid_shift(
     """What to subtract from each good fid centroid, in degrees: the dy term from ang_y_sm, dz from ang_z_sm.
 
     Takes the same arguments as ``gradient_term()``. Returns ``ang_y_sm`` and
-    ``ang_z_sm`` (deg) and the term's ``no_telemetry`` and ``no_reference``
-    flags; flagged observations get 0.
+    ``ang_z_sm`` (deg; the term itself, already in degrees) and the term's
+    ``no_telemetry`` and ``no_reference`` flags; flagged observations get 0.
 
     >>> gradients = {"OOBAGRD3": -0.139041, "OOBAGRD6": 0.083546}  # obsid 23059
     >>> shift = fid_centroid_shift("2020-10-27T18:19:13", gradients)
     >>> term = gradient_term("2020-10-27T18:19:13", gradients)
-    >>> bool(np.allclose(shift["ang_y_sm"] * 3600, term["dy"]))
+    >>> bool(np.allclose(shift["ang_y_sm"], term["dy"]))
     True
     """
     term = gradient_term(times, gradients, references, coefficients)
     return {
-        "ang_y_sm": term["dy"] / 3600,
-        "ang_z_sm": term["dz"] / 3600,
+        "ang_y_sm": term["dy"],
+        "ang_z_sm": term["dz"],
         "no_telemetry": term["no_telemetry"],
         "no_reference": term["no_reference"],
     }
@@ -264,7 +265,7 @@ def shift_fid_centroids(
 def coefficients_per_sigma(
     coefficients: dict | None = None, sigmas: dict | None = None
 ) -> dict[str, dict[str, float]]:
-    """The coefficients in arcsec per sigma (k = c x s): the term for a one-sigma swing of each gradient.
+    """The coefficients in deg per sigma (k = c x s): the term for a one-sigma swing of each gradient.
 
     ``COEFFICIENTS`` and ``SIGMAS`` by default.
     """
@@ -279,9 +280,9 @@ def coefficients_per_sigma(
 # ---- the data: written by scripts/update_gradient_term_data.py, not by hand ----
 # from gradient_term_calibration_set.ecsv, made 2026-11-23 03:35 UTC, astromon database astromon_gaussian_redo_20261122_2132.h5
 
-COEFFICIENTS = {  # arcsec per K of each gradient
-    "dz": {"OOBAGRD3": 0.475, "OOBAGRD6": -13.581},
-    "dy": {"OOBAGRD3": 1.559, "OOBAGRD6": -11.532},
+COEFFICIENTS = {  # deg per K of each gradient, as CALALIGN's PERIFIDCORR
+    "dz": {"OOBAGRD3": 1.3201e-04, "OOBAGRD6": -3.7726e-03},
+    "dy": {"OOBAGRD3": 4.3303e-04, "OOBAGRD6": -3.2034e-03},
 }
 
 SIGMAS = {  # K: each gradient's typical swing inside a calendar quarter
@@ -387,15 +388,15 @@ quarter,start,from_quarter,observations,OOBAGRD3,OOBAGRD6
 2026Q4,2026-10-01,2026Q3,58,-0.34537,0.13795
 """
 
-# matched observations, their gradients (K) and the dz and dy terms they get (arcsec); the last
+# matched observations, their gradients (K) and the dz and dy terms they get (deg); the last
 # one gets no term
 TEST_VECTOR_CSV = """\
 obsid,date,OOBAGRD3,OOBAGRD6,dz,dy,no_term
-7833,2008-04-01 04:58:27,0.70672,0.05355,0.0132,0.0433,-
-13977,2012-07-01 02:51:34,0.43824,0.06293,0.0993,0.2223,-
-19888,2016-10-01 15:29:43,-0.10007,0.07312,0.1502,0.2627,-
-27455,2022-10-02 05:54:37,-0.51387,0.12805,-0.2392,-0.4389,-
-30979,2025-07-02 12:02:23,-0.26719,0.14234,-0.0174,0.0513,-
-30432,2026-10-02 09:37:21,-0.38185,0.14024,-0.0484,-0.0833,-
-11749,2010-05-29 20:41:42,nan,nan,0.0000,0.0000,no telemetry
+7833,2008-04-01 04:58:27,0.70672,0.05355,3.6699e-06,1.2038e-05,-
+13977,2012-07-01 02:51:34,0.43824,0.06293,2.7578e-05,6.1756e-05,-
+19888,2016-10-01 15:29:43,-0.10007,0.07312,4.1734e-05,7.2971e-05,-
+27455,2022-10-02 05:54:37,-0.51387,0.12805,-6.6467e-05,-1.2191e-04,-
+30979,2025-07-02 12:02:23,-0.26719,0.14234,-4.8232e-06,1.4262e-05,-
+30432,2026-10-02 09:37:21,-0.38185,0.14024,-1.3455e-05,-2.3133e-05,-
+11749,2010-05-29 20:41:42,nan,nan,0.0000e+00,0.0000e+00,no telemetry
 """
