@@ -116,9 +116,9 @@ Two ways to write the same term:
 - **Per sigma:** `term = k3 * (OOBAGRD3 - ref3) / s3 + k6 * (OOBAGRD6 - ref6) / s6`
 
 **ref3** and **ref6** are the quarter's references, from the table below.
-**s** is how much each gradient typically moves inside a quarter. **k** = c x s
-is the degrees for that typical move (also shown in arcsec), so the two
-gradients compare directly.
+**s** is each gradient's standard deviation over the last 5 years. **k** = c x s
+is the degrees for a one-sigma move (also shown in arcsec), so the two
+gradients compare directly. The sigmas cancel: they change k, never the term.
 """
 
 code_coefficients = r"""

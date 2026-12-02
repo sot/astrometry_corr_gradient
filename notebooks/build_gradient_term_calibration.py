@@ -214,8 +214,8 @@ print(
 markdown_solve = """\
 ## 4. Solve, and compare with the module
 
-The coefficients and sigmas use every source with both gradients. The
-reference table uses one value per observation, since an observation's
+The coefficients use every source with both gradients; the sigmas, those of
+the last 5 years (20 complete quarters). The reference table uses one value per observation, since an observation's
 sources share its gradients. History uses each quarter's own medians; from the
 release quarter on, the previous quarter's. The quarter still filling uses the
 previous quarter's too.

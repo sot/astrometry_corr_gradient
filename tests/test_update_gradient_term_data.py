@@ -55,7 +55,7 @@ def test_handoff_data_covers_the_quarter_now_filling_and_its_vectors_reproduce()
     assert list(references["from_quarter"]) == ["2008Q1", "2008Q2", "2008Q3", "2008Q3"]
     # the made-up offsets are in arcsec; the coefficients come out in deg per K
     assert coefficients["dz"]["OOBAGRD3"] == pytest.approx(0.5 / 3600, abs=0.1 / 3600)
-    # the made-up gradients swing by 0.1 and 0.007 K inside each quarter
+    # the made-up gradients have standard deviations of 0.1 and 0.007 K
     assert sigmas["OOBAGRD3"] == pytest.approx(0.1, abs=0.04)
     assert sigmas["OOBAGRD6"] == pytest.approx(0.007, abs=0.003)
     assert list(vectors["no_term"]) == ["-", "no telemetry"]

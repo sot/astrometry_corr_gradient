@@ -51,8 +51,8 @@ def handoff_data(
     The coefficients (deg per K) are rounded to 5 significant figures, the
     sigmas and the references to 5 decimals, and the test vectors' terms (deg)
     are computed from those rounded values and kept to 5 significant figures.
-    The sigmas use the same sources as the coefficients (every matched source
-    with both gradients). Quarters before ``lagging_from`` use their own
+    The sigmas are each gradient's standard deviation over the matched sources
+    of the last 20 complete quarters (5 years). Quarters before ``lagging_from`` use their own
     median, later ones the previous quarter's; the export's own quarter
     (inputs.meta["made"]) was still filling, so it sets no reference.
     """
@@ -146,7 +146,7 @@ def data_block(
             *coefficient_lines,
             "}",
             "",
-            "SIGMAS = {  # K: each gradient's typical swing inside a calendar quarter",
+            "SIGMAS = {  # K: each gradient's standard deviation over the last 5 years (20 complete quarters)",
             *[f'    "{name}": {sigmas[name]},' for name in module.GRADIENT_MSIDS],
             "}",
             "",

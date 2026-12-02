@@ -63,10 +63,11 @@ The same term, normalized::
 
     term = k3 * (OOBAGRD3 - ref3) / s3 + k6 * (OOBAGRD6 - ref6) / s6
 
-- s3, s6: ``SIGMAS``, how much each gradient typically moves inside a calendar
-  quarter, in K.
-- k3, k6: ``coefficients_per_sigma()``, c x s: the degrees for that typical
-  move, so the two gradients compare directly.
+- s3, s6: ``SIGMAS``, each gradient's standard deviation over the last 5
+  years (20 complete calendar quarters of matched sources), in K.
+- k3, k6: ``coefficients_per_sigma()``, c x s: the degrees for a one-sigma
+  move, so the two gradients compare directly. The sigmas cancel, so they
+  change k but never the term; k and s go together.
 
 Still open:
 
@@ -278,16 +279,16 @@ def coefficients_per_sigma(
 
 
 # ---- the data: written by scripts/update_gradient_term_data.py, not by hand ----
-# from gradient_term_calibration_set.ecsv, made 2026-11-23 03:35 UTC, astromon database astromon_gaussian_redo_20261122_2132.h5
+# from gradient_term_calibration_set.ecsv, made 2026-12-02 15:27 UTC, astromon database astromon_gaussian_redo_20261122_2132.h5
 
 COEFFICIENTS = {  # deg per K of each gradient, as CALALIGN's PERIFIDCORR
     "dz": {"OOBAGRD3": 1.3201e-04, "OOBAGRD6": -3.7726e-03},
     "dy": {"OOBAGRD3": 4.3303e-04, "OOBAGRD6": -3.2034e-03},
 }
 
-SIGMAS = {  # K: each gradient's typical swing inside a calendar quarter
-    "OOBAGRD3": 0.1117,
-    "OOBAGRD6": 0.00737,
+SIGMAS = {  # K: each gradient's standard deviation over the last 5 years (20 complete quarters)
+    "OOBAGRD3": 0.17439,
+    "OOBAGRD6": 0.014,
 }
 
 # observations in each quarter use its row: each gradient's median (K) over from_quarter's

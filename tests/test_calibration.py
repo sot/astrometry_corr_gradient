@@ -17,8 +17,8 @@ from astrometry_corr_gradient.calibration import (
     quarter_label,
     quarter_references,
     quarter_start,
+    recent_sigma,
     solve,
-    within_quarter_sigma,
 )
 from astrometry_corr_gradient.gradient_term import label_index, quarter_index
 
@@ -170,7 +170,9 @@ def test_solve_uses_the_gradient_term_functions():
         {name: value / 3600 for name, value in fitted.items()}
     )
     assert sigmas["OOBAGRD6"] == pytest.approx(
-        within_quarter_sigma(quarters, gradients["OOBAGRD6"])
+        recent_sigma(
+            quarters, gradients["OOBAGRD6"], last_complete_quarter=2008 * 4 + 2
+        )
     )
     expected = quarter_references(
         quarters,
@@ -327,21 +329,38 @@ def test_fit_coefficients_follows_the_change_inside_quarters_not_the_drift():
     assert fitted["OOBAGRD6"] == pytest.approx(-12.0)
 
 
-def test_within_quarter_sigma_by_hand():
-    # deviations from each quarter's mean: -1, 1 and -2, 2; 10 / (4 values - 2 quarters) = 5
-    quarters = np.array([0, 0, 1, 1, 1])
-    values = np.array([1.0, 3.0, 10.0, 14.0, np.nan])
-    assert within_quarter_sigma(quarters, values) == pytest.approx(np.sqrt(5.0))
+def test_recent_sigma_by_hand():
+    # quarters 1 and 2 are the last two complete ones: values 1, 3, 5, mean 3; 8 / (3 - 1) = 4
+    quarters = np.array([0, 1, 1, 2, 2])
+    values = np.array([9.0, 1.0, 3.0, 5.0, np.nan])
+    assert recent_sigma(
+        quarters, values, last_complete_quarter=2, quarter_count=2
+    ) == pytest.approx(2.0)
 
 
-def test_within_quarter_sigma_ignores_drift_between_quarters():
-    quarters = np.repeat(np.arange(4), 3)
-    swing = np.tile([-0.1, 0.0, 0.1], 4)
-    assert within_quarter_sigma(quarters, swing + 5.0 * quarters) == pytest.approx(
-        within_quarter_sigma(quarters, swing)
+def test_recent_sigma_leaves_out_older_quarters_and_the_quarter_still_filling():
+    quarters = np.array([0, 1, 1, 2, 3])
+    values = np.array([100.0, 1.0, 3.0, 5.0, -100.0])
+    assert recent_sigma(
+        quarters, values, last_complete_quarter=2, quarter_count=2
+    ) == pytest.approx(np.std([1.0, 3.0, 5.0], ddof=1))
+
+
+def test_recent_sigma_is_the_plain_standard_deviation_over_the_last_5_years():
+    # 20 complete quarters by default; drift inside them counts, as in any standard deviation
+    quarters = np.repeat(np.arange(30), 2)
+    values = np.tile([-0.1, 0.1], 30) + 0.01 * quarters
+    window = quarters >= 10
+    assert recent_sigma(quarters, values, last_complete_quarter=29) == pytest.approx(
+        np.std(values[window], ddof=1)
     )
 
 
-def test_within_quarter_sigma_needs_more_values_than_quarters():
+def test_recent_sigma_needs_two_values():
     with pytest.raises(ValueError, match="sigma"):
-        within_quarter_sigma(np.array([0, 1]), np.array([0.1, 0.2]))
+        recent_sigma(
+            np.array([0, 1]),
+            np.array([0.1, 0.2]),
+            last_complete_quarter=1,
+            quarter_count=1,
+        )

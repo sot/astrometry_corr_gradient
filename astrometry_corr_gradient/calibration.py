@@ -16,7 +16,7 @@ Four steps, each a function:
    time order.
 4. ``solve()``: the coefficients (deg per K), sigmas and reference table, with the
    functions just before it (``quarter_references()``, ``fit_coefficients()``,
-   ``within_quarter_sigma()``).
+   ``recent_sigma()``).
 
 The only input is the astromon database. The telemetry comes from cheta
 (``gradient_series()``) and the safing intervals from kadi and cheta
@@ -47,6 +47,9 @@ from astrometry_corr_gradient.telemetry import (
 
 FIRST_YEAR = 2004  # the calibration starts here
 MIN_OBSERVATIONS = 10  # a quarter needs this many observations to set a reference
+SIGMA_QUARTERS = (
+    20  # the sigmas use the last 5 years: the 20 complete quarters before the export
+)
 SAME_OBSID_THRESHOLD = 0.75  # arcsec; see crossmatch.inconsistent_obsid_mask
 COLUMN_DESCRIPTIONS = {
     "obsid": "the observation",
@@ -354,27 +357,34 @@ def fit_coefficients(
     return dict(zip(GRADIENT_MSIDS, (float(k) for k in fitted), strict=True))
 
 
-def within_quarter_sigma(quarters: np.ndarray, values: np.ndarray) -> float:
-    """A gradient's typical swing inside a calendar quarter (K), its sigma in the normalized form.
+def recent_sigma(
+    quarters: np.ndarray,
+    values: np.ndarray,
+    last_complete_quarter: int,
+    quarter_count: int = SIGMA_QUARTERS,
+) -> float:
+    """A gradient's standard deviation (K) over the last ``quarter_count`` complete quarters: its sigma.
 
-    The root mean square of each value's difference from its quarter's mean,
-    with one degree of freedom taken out per quarter; NaN values are skipped.
-    One row per matched source, as for the coefficients.
+    The sigma of the normalized form, term = k x (gradient - reference) / sigma
+    with k = c x sigma; it scales k and leaves the term unchanged. The values'
+    mean over those quarters is taken out (one degree of freedom); NaN values,
+    older quarters and the quarter still filling are left out. One row per
+    matched source, as for the coefficients.
 
-    >>> within_quarter_sigma(np.array([0, 0, 1, 1]), np.array([1.0, 3.0, 10.0, 14.0]))
-    2.23606797749979
+    >>> recent_sigma(np.array([0, 1, 1, 2]), np.array([9.0, 1.0, 3.0, 5.0]), 2, quarter_count=2)
+    2.0
     """
+    quarters = np.asarray(quarters)
     values = np.asarray(values, float)
-    usable = np.isfinite(values)
-    _, group = np.unique(np.asarray(quarters)[usable], return_inverse=True)
-    counts = np.bincount(group)
-    deviations = (
-        values[usable] - (np.bincount(group, weights=values[usable]) / counts)[group]
+    window = (quarters > last_complete_quarter - quarter_count) & (
+        quarters <= last_complete_quarter
     )
-    degrees = int(usable.sum()) - len(counts)
-    if degrees <= 0:
-        raise ValueError("too few values for a within-quarter sigma")
-    return float(np.sqrt(np.sum(deviations**2) / degrees))
+    usable = values[window & np.isfinite(values)]
+    if usable.size < 2:
+        raise ValueError(
+            f"too few values for a sigma over the last {quarter_count} quarters"
+        )
+    return float(np.std(usable, ddof=1))
 
 
 def solve(
@@ -384,8 +394,9 @@ def solve(
 
     The coefficients are fit on the offsets in arcsec, then given in deg per K,
     as aca_corr_fid applies them to the fid angles (as CALALIGN's PERIFIDCORR
-    coefficients). The coefficients and sigmas use every source with both gradients; the
-    references use one value per observation (its sources share its gradients).
+    coefficients). The coefficients use every source with both gradients, the
+    sigmas those of the last ``SIGMA_QUARTERS`` complete quarters (5 years), and the
+    references one value per observation (its sources share its gradients).
     ``last_complete_quarter`` and ``lagging_from`` are as for
     ``quarter_references()``.
     """
@@ -404,7 +415,7 @@ def solve(
     }
     both = np.all([np.isfinite(column) for column in gradients.values()], axis=0)
     sigmas = {
-        name: within_quarter_sigma(quarters[both], column[both])
+        name: recent_sigma(quarters[both], column[both], last_complete_quarter)
         for name, column in gradients.items()
     }
     _, first_rows = np.unique(np.asarray(calibration["obsid"]), return_index=True)
