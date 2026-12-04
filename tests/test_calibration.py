@@ -321,6 +321,15 @@ def test_span_epoch_starts_are_todays_n0009_and_n0010_starts():
     assert len(starts) == 3 + 18
 
 
+def test_span_epoch_starts_stay_frozen_when_n0011_joins_the_matrices():
+    # N0011 files from a later release must not change which boundaries move
+    from test_calalign import with_n0011
+
+    from astrometry_corr_gradient.calalign import calalign_table
+
+    assert span_epoch_starts(with_n0011(calalign_table())) == span_epoch_starts()
+
+
 def test_span_quarter_index_follows_the_spans_and_falls_back_to_the_calendar():
     spans = reference_spans(
         label_index("2003Q2"), label_index("2003Q3"), ["2003-06-09T00:00:00"]

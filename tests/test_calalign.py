@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from astropy.table import Table
+from astropy.table import Table, vstack
 from cxotime import CxoTime
 
 from astrometry_corr_gradient.calalign import (
@@ -128,3 +128,37 @@ def test_current_epochs_take_the_newest_releases_file_at_each_start():
     assert version["2003-06-09T00:00:00"] == "N0009"  # not the retired N0008 file
     assert version["2013-01-19T00:00:00"] == "N0010"  # not the retired N0009 file
     assert list(epochs["start_secs"]) == sorted(epochs["start_secs"])
+
+
+def with_n0011(table: Table) -> Table:
+    """The package's matrices plus made-up N0011 files from a later release, one per quarter from 2021-07-02 12:00."""
+    starts = ["2021-07-02T12:00:00"] + [
+        f"{year}-{month:02d}-01T00:00:00"
+        for year in range(2021, 2027)
+        for month in (1, 4, 7, 10)
+        if f"{year}-{month:02d}" > "2021-07"
+    ]
+    rows = Table(
+        {
+            "file": [f"pcadD{start[:10]}alignN0011.fits" for start in starts],
+            "version": ["N0011"] * len(starts),
+            "caldb_version": ["4.12.0"] * len(starts),
+            "detector": ["ACIS-S"] * len(starts),
+            "start": starts,
+            "stop": ["2050:001:00:00:00.00"] * len(starts),
+            "dy": [85.0] * len(starts),
+            "dz": [50.0] * len(starts),
+            "start_secs": [secs(start) for start in starts],
+            "stop_secs": [secs("2050-01-01")] * len(starts),
+        }
+    )
+    return vstack([table, rows], metadata_conflicts="silent")
+
+
+def test_current_epochs_can_stop_at_a_release():
+    table = with_n0011(calalign_table())
+    newest = dict(zip(current_epochs(table)["start"], current_epochs(table)["version"]))
+    assert newest["2021-07-02T12:00:00"] == "N0011"
+    as_of = current_epochs(table, release="4.10.0")
+    assert len(as_of) == 70
+    assert as_of["version"][-1] == "N0010"

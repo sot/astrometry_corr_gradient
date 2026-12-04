@@ -160,15 +160,17 @@ def current_caldb_matrices(
     return processing_matrices(detectors, times, np.full(len(detectors), newest), table)
 
 
-def current_epochs(table: Table | None = None) -> Table:
-    """Today's CALDB's files in time order: at each start, the file the newest release's rule picks.
+def current_epochs(table: Table | None = None, release: str | None = None) -> Table:
+    """A CALDB release's files in time order: at each start, the file that release's rule picks.
 
-    A start whose pick is an older-starting file (a retired file's start) is
-    left out; a retired file that shares its start with today's file is not
-    today's. Columns: file, version, start (ISO, as CVSD0001) and start_secs.
+    ``release`` is the newest release by default (today's CALDB). A start whose
+    pick is an older-starting file (a retired file's start, or a later
+    release's) is left out; a retired file that shares its start with the
+    release's file is not the release's. Columns: file, version, start (ISO, as
+    CVSD0001) and start_secs.
     """
     table = calalign_table() if table is None else table
-    newest = release_tuple(max(table["caldb_version"], key=release_tuple))
+    newest = release_tuple(release or max(table["caldb_version"], key=release_tuple))
     files = {}
     for row in table:
         files.setdefault(

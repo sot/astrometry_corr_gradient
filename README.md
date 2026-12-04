@@ -60,7 +60,13 @@ quarter.
   quarter whose matrix they share; the N0008 files of 1999 to 2003 keep the
   quarters. PERIFIDCORR keeps one row: its four periscope
   coefficients (now with their unit, deg/K) and the term in normalized form
-  (GRAD_* in deg per sigma, SIG_* and REF_* in K, REF_QTR, REF_FROM).
+  (GRAD_* in deg per sigma, SIG_* and REF_* in K, all 4-byte floats).
+  TSTART and TSTOP count as the shipped files do (whole UTC days from
+  1998-01-01, TSTOP 1 s before the next file). In processing, asp_get_calib
+  takes the CALALIGN file valid at the aspect interval's start and copies
+  PERIFIDCORR's four periscope columns, by name and from the first row, into
+  FIDPROPS for aca_corr_fid (ds15); the new columns are ignored until the
+  software reads them.
   Untouched extensions are written back byte for byte. Nothing is written
   into a CALDB.
 - `notebooks/`: the calibration, the prototype for the developers, and the

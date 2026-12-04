@@ -65,9 +65,12 @@ SIGMA_QUARTERS = 20
 # the reference rows before FIRST_YEAR, from telemetry alone (scripts/make_early_references.py)
 EARLY_REFERENCES_PATH = Path(__file__).parent / "data" / "early_references.ecsv"
 SAME_OBSID_THRESHOLD = 0.75  # arcsec; see crossmatch.inconsistent_obsid_mask
-# today's CALDB's CALALIGN versions whose starts inside a quarter move a reference
-# boundary (Jean, 2026-12-02); N0008's 10-day and monthly files of 1999-2003 keep the quarters
+# the CALALIGN versions whose starts inside a quarter move a reference boundary
+# (Jean, 2026-12-02); N0008's 10-day and monthly files of 1999-2003 keep the quarters.
+# Read from CALDB 4.10.0, the release N0010 came with, so that later files (N0011)
+# never change which boundaries move (frozen, 2026-12-04)
 SPAN_VERSIONS = ("N0009", "N0010")
+SPAN_RELEASE = "4.10.0"
 COLUMN_DESCRIPTIONS = {
     "obsid": "the observation",
     "date": "the observation's time (UTC)",
@@ -275,8 +278,8 @@ def quarter_bounds(index: int) -> tuple[str, str]:
 
 
 def span_epoch_starts(table: Table | None = None) -> list[str]:
-    """The starts (ISO) of today's CALDB's ``SPAN_VERSIONS`` files, the ones that may move a reference boundary."""
-    epochs = current_epochs(table)
+    """The starts (ISO) of CALDB ``SPAN_RELEASE``'s ``SPAN_VERSIONS`` files, the ones that may move a reference boundary."""
+    epochs = current_epochs(table, release=SPAN_RELEASE)
     return [
         str(start)
         for start, version in zip(epochs["start"], epochs["version"], strict=True)

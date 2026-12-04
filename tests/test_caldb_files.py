@@ -20,6 +20,7 @@ from astrometry_corr_gradient.caldb_files import (
     GRADIENT_COLUMNS,
     build_file,
     file_plan,
+    header_seconds,
     misalign_matrix,
     misalign_offsets,
     perifidcorr_row,
@@ -245,6 +246,12 @@ def test_file_plan_refuses_a_file_outside_the_spans(shipped_dir):
         file_plan(shipped_epochs(shipped_dir), made_up_references()[1:], QUARTERLY_FROM)
 
 
+def test_header_seconds_count_whole_utc_days_from_1998_as_the_shipped_files():
+    # the shipped pcadD2020-07-02alignN0010.fits and pcadD2021-07-02alignN0010.fits TSTART
+    assert header_seconds("2020-07-02T00:00:00") == 710035200.0
+    assert header_seconds("2021-07-02T12:00:00") == 741614400.0
+
+
 def test_perifidcorr_row_is_the_normalized_term_and_the_quarters_references():
     references = made_up_references()
     row = perifidcorr_row(PERISCOPE, COEFFICIENTS, SIGMAS, references[2])
@@ -252,8 +259,7 @@ def test_perifidcorr_row_is_the_normalized_term_and_the_quarters_references():
     assert row["GRAD_Z_OOBAGRD6"] == pytest.approx(-4.0e-3 * 0.014)
     assert row["SIG_OOBAGRD3"] == 0.17
     assert row["REF_OOBAGRD3"] == pytest.approx(-0.2)
-    assert row["REF_QTR"] == "2020Q3"
-    assert row["REF_FROM"] == "2020Q3"
+    assert "REF_QTR" not in row and "REF_FROM" not in row  # the pipeline reads neither
     assert row["PERI_Y_OOBAGRD3"] == PERISCOPE["PERI_Y_OOBAGRD3"]
 
 
@@ -294,8 +300,11 @@ def test_built_file_keeps_the_shipped_matrix_and_carries_the_term(shipped_dir):
         )
     peri = hdus["PERIFIDCORR"]
     assert len(peri.data) == 1
-    assert peri.data["REF_QTR"][0] == "2020Q3"
+    assert "REF_QTR" not in peri.columns.names
+    assert "REF_FROM" not in peri.columns.names
     assert peri.data["REF_OOBAGRD3"][0] == pytest.approx(-0.2)
+    # 4-byte floats, as the shipped periscope columns and aca_corr_fid's floats
+    assert set(peri.columns.formats) == {"E"}
     assert peri.data["PERI_Y_OOBAGRD3"][0] == pytest.approx(
         PERISCOPE["PERI_Y_OOBAGRD3"]
     )
@@ -306,12 +315,9 @@ def test_built_file_keeps_the_shipped_matrix_and_carries_the_term(shipped_dir):
     for hdu in (hdus["CALALIGN"], peri):
         assert hdu.header["CVSD0001"] == "2020-07-01T00:00:00"
     assert hdus["CALALIGN"].header["CVST0001"] == "00:00:00"
-    assert hdus["CALALIGN"].header["TSTART"] == pytest.approx(
-        CxoTime("2020-07-01T00:00:00").secs
-    )
-    assert hdus["CALALIGN"].header["TSTOP"] == pytest.approx(
-        CxoTime("2020-07-02T12:00:00").secs
-    )
+    # whole UTC days from 1998-01-01; TSTOP 1 s before the next file's start
+    assert hdus["CALALIGN"].header["TSTART"] == 709948800.0
+    assert hdus["CALALIGN"].header["TSTOP"] == 710078399.0
     assert hdus["CALALIGN"].header["CCNM0001"] == "ALIGN"
     assert any("2020Q3" in str(line) for line in hdus["CALALIGN"].header["HISTORY"])
 
@@ -355,8 +361,12 @@ def test_write_file_set_writes_every_file_with_good_checksums(shipped_dir, tmp_p
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # a bad checksum warns
         with fits.open(out_dir / manifest["file"][-1], checksum=True) as hdus:
-            assert hdus["PERIFIDCORR"].data["REF_FROM"][0] == "2021Q4"  # 2022Q1 lags
+            # 2022Q1 lags: 2021Q4's medians, as its row holds them
+            assert hdus["PERIFIDCORR"].data["REF_OOBAGRD3"][0] == pytest.approx(-0.8)
             assert hdus["CALALIGN"].header["CVSD0001"] == "2022-01-01T00:00:00"
+            # the last file stops 1 s before its reference span ends (2022-04-01)
+            assert hdus["CALALIGN"].header["TSTART"] == 757382400.0
+            assert hdus["CALALIGN"].header["TSTOP"] == 765158399.0
 
 
 def test_build_file_refuses_a_quarter_without_references(shipped_dir):

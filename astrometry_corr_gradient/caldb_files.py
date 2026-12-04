@@ -12,28 +12,32 @@ this package's numbers:
   From it, the quarterly matrices: each detector's ACA_MISALIGN with that
   quarter's dy and dz (``data/calalign_mock_n0011.ecsv``) and the shipped
   matrix's roll.
-- **PERIFIDCORR.** Still one row: its four periscope coefficients unchanged
-  (now with their unit, deg/K, as the ECR gives it) and the gradient term in
-  its normalized form, for the file's quarter::
+- **PERIFIDCORR.** Still one row (asp_get_calib reads the first): its four
+  periscope coefficients unchanged (now with their unit, deg/K, as the ECR
+  gives it) and the gradient term in its normalized form, for the file's
+  reference row::
 
       term_y = GRAD_Y_OOBAGRD3 * (G3 - REF_OOBAGRD3) / SIG_OOBAGRD3
                + GRAD_Y_OOBAGRD6 * (G6 - REF_OOBAGRD6) / SIG_OOBAGRD6
 
   and likewise term_z, in degrees, subtracted from ang_y_sm and ang_z_sm
   (``term_from_perifidcorr()``). GRAD_* (deg per sigma) are k = c x s; SIG_*
-  and REF_* are in K; REF_QTR is the file's reference row (a quarter) and
-  REF_FROM the quarter its references were measured in. Column names are placeholders until CXC's
-  conventions settle them.
+  and REF_* are in K; all 4-byte floats, as the periscope columns. Column
+  names are placeholders until CXC's conventions settle them. Which row and
+  quarter the references come from is in the HISTORY, not in the table.
 - **Headers.** CVSD0001 and CVST0001 (wherever the shipped file has them, and
-  always on CALALIGN) and TSTART and TSTOP set to the file's times, DATE to
-  when it was made, a HISTORY line, and checksums computed as each file is written.
+  always on CALALIGN); TSTART and TSTOP as the shipped files count them
+  (``header_seconds()``), TSTOP 1 s before the next file's start, or before
+  the end of its reference span for the last file; DATE to when it was made,
+  HISTORY lines, and checksums computed as each file is written. The CALDB
+  lookup goes by CVSD0001; TSTART and TSTOP are for people.
 
 Nothing here writes into a CALDB: ``write_file_set()`` writes the files and a
 manifest to a folder of their own. Needs the Quaternion package for the
 matrices.
 """
 
-import warnings
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -52,7 +56,8 @@ VERSION = "N0011"
 QUARTERLY_FROM = (
     "2021-07-02T12:00:00"  # the last shipped epoch, where quarterly matrices start
 )
-OPEN_STOP = "2050:001:00:00:00.000"  # TSTOP of the file still in force
+# the shipped files' TSTART and TSTOP count seconds from here in whole UTC days
+HEADER_TIME_ZERO = datetime(1998, 1, 1, tzinfo=UTC)
 AXIS_LETTER = {"dy": "Y", "dz": "Z"}  # dy goes with ang_y_sm, dz with ang_z_sm
 GRADIENT_COLUMNS = {
     (axis_name, name): f"GRAD_{AXIS_LETTER[axis_name]}_{name}"
@@ -185,8 +190,6 @@ def perifidcorr_row(
         row[f"SIG_{name}"] = float(sigmas[name])
     for name in GRADIENT_MSIDS:
         row[f"REF_{name}"] = float(reference[name])
-    row["REF_QTR"] = str(reference["quarter"])
-    row["REF_FROM"] = str(reference["from_quarter"])
     return row
 
 
@@ -220,22 +223,20 @@ def perifidcorr_hdu(template: fits.BinTableHDU, row: dict) -> fits.BinTableHDU:
         for name in PERISCOPE_COLUMNS
     ]
     columns += [
-        fits.Column(name=column, format="D", unit="deg", array=np.array([row[column]]))
+        fits.Column(
+            name=column, format="E", unit="deg", array=np.float32([row[column]])
+        )
         for column in GRADIENT_COLUMNS.values()
     ]
     columns += [
         fits.Column(
             name=f"{prefix}_{name}",
-            format="D",
+            format="E",
             unit="K",
-            array=np.array([row[f"{prefix}_{name}"]]),
+            array=np.float32([row[f"{prefix}_{name}"]]),
         )
         for prefix in ("SIG", "REF")
         for name in GRADIENT_MSIDS
-    ]
-    columns += [
-        fits.Column(name=name, format="8A", array=np.array([row[name]]))
-        for name in ("REF_QTR", "REF_FROM")
     ]
     hdu = fits.BinTableHDU.from_columns(columns, name="PERIFIDCORR")
     structural = (
@@ -263,6 +264,20 @@ def perifidcorr_hdu(template: fits.BinTableHDU, row: dict) -> fits.BinTableHDU:
         else:
             hdu.header[keyword] = (card.value, card.comment)
     return hdu
+
+
+def header_seconds(date: str) -> float:
+    """A UTC date (ISO) as the shipped CALALIGN files' TSTART and TSTOP count it: seconds from 1998-01-01 in whole days.
+
+    No leap seconds and no TT offset, unlike CXC seconds.
+
+    >>> header_seconds("2020-07-02T00:00:00")  # pcadD2020-07-02alignN0010.fits's TSTART
+    710035200.0
+    """
+    moment = datetime.fromisoformat(date).replace(
+        tzinfo=UTC
+    )  # python counts no leap seconds
+    return (moment - HEADER_TIME_ZERO).total_seconds()
 
 
 def reference_for(references: Table, quarter: str) -> Table.Row:
@@ -343,10 +358,8 @@ def build_file(
     periscope = {name: hdus["PERIFIDCORR"].data[name][0] for name in PERISCOPE_COLUMNS}
     row = perifidcorr_row(periscope, coefficients, sigmas, reference)
     hdus[hdus.index_of("PERIFIDCORR")] = perifidcorr_hdu(hdus["PERIFIDCORR"], row)
-    start_secs = CxoTime(start).secs
-    with warnings.catch_warnings():  # 2050 is past the leap-second table
-        warnings.simplefilter("ignore")
-        stop_secs = CxoTime(stop or OPEN_STOP).secs
+    start_secs = header_seconds(start)
+    stop_secs = header_seconds(stop or str(reference["stop"])) - 1.0
     for hdu in hdus:
         header = hdu.header
         if "CVSD0001" in header or hdu.name == "CALALIGN":
