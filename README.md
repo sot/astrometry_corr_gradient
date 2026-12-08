@@ -71,6 +71,8 @@ quarter.
   into a CALDB.
 - `notebooks/`: the calibration, the prototype for the developers, and the
   residual check. Each notebook is built by its `build_*.py` script.
+- `docs/going_forward.md`: what astromon has to change once the pipeline
+  applies the term, and how each quarter's CALALIGN file is made.
 
 ## Testing the term in the aspect pipeline
 
