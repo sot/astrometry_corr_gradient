@@ -164,7 +164,7 @@ blocks; "tie" means it doesn't.
 """
 
 code_residuals = r'''
-CUTOVER_DATE = LAST_SHIPPED_START  # today's last CALALIGN file starts; mock N0011 from here
+CUTOVER_DATE = LAST_SHIPPED_START  # mock N0011 from the last shipped file's start
 shipped = calalign_table()
 reference = latest_matrices(shipped)  # what the offsets are rebased onto
 times = Time(dates).cxcsec
