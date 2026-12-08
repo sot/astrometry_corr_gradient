@@ -81,7 +81,7 @@ def test_mock_matrices_are_quarterly_epochs_from_2021_07_02():
     )
     acis = mock[mock["detector"] == "ACIS-S"]
     assert list(acis["start"]) == [
-        "2021-07-02",
+        "2021-07-02T12:00:00",  # where the last shipped file starts
         "2021-10-01",
         "2022-01-01",
         "2022-04-01",
@@ -121,6 +121,25 @@ def test_today_before_2021_07_02_keeps_the_shipped_matrices():
     with_n0011 = current_caldb_matrices(np.array(["ACIS-S"]), early, with_mock)
     shipped = current_caldb_matrices(np.array(["ACIS-S"]), early, calalign_table())
     assert all(np.array_equal(a, b) for a, b in zip(with_n0011, shipped, strict=True))
+
+
+def test_the_morning_of_2021_07_02_keeps_the_shipped_matrix():
+    """The last shipped file starts at 12:00, so the mock takes over then, not at midnight."""
+    mock = mock_matrices(
+        made_up_calibration(), last_complete_quarter=Q1_2022, lagging_from=Q2_2022
+    )
+    with_mock = vstack([calalign_table(), mock])
+    for date, shipped_expected in (
+        ("2021-07-02T06:00:00", True),
+        ("2021-07-02T13:00:00", False),
+    ):
+        time = np.array([CxoTime(date).secs])
+        with_n0011 = current_caldb_matrices(np.array(["ACIS-S"]), time, with_mock)
+        shipped = current_caldb_matrices(np.array(["ACIS-S"]), time, calalign_table())
+        same = all(
+            np.array_equal(a, b) for a, b in zip(with_n0011, shipped, strict=True)
+        )
+        assert same == shipped_expected, date
 
 
 def test_an_observation_processed_with_the_mock_rebases_onto_the_reference():

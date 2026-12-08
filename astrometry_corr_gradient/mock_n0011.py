@@ -1,6 +1,6 @@
 """Mock N0011: the CALALIGN matrices the plan would ship, made from the calibration set.
 
-One matrix per calendar quarter and detector from 2021-07-02, where today's
+One matrix per calendar quarter and detector from 2021-07-02 12:00, where today's
 CALDB stops. Each is set so that observations processed with it have their
 quarter's median offset at zero, the old way: medians of the rebased offsets,
 made without the gradient term. History (complete quarters before the release)
@@ -22,7 +22,7 @@ import numpy as np
 from astropy.table import Table
 from cxotime import CxoTime
 
-from astrometry_corr_gradient.calalign import latest_matrices
+from astrometry_corr_gradient.calalign import LAST_SHIPPED_START, latest_matrices
 from astrometry_corr_gradient.calibration import (
     MIN_OBSERVATIONS,
     quarter_label,
@@ -31,7 +31,7 @@ from astrometry_corr_gradient.calibration import (
 from astrometry_corr_gradient.gradient_term import AXES, quarter_index
 
 MOCK_RELEASE = "4.13.0"  # a placeholder, later than every shipped release
-FIRST_EPOCH = "2021-07-02"  # today's CALDB has no matrix after this
+FIRST_EPOCH = LAST_SHIPPED_START  # today's CALDB has no matrix after this
 NO_STOP = "2050:001:00:00:00.00"
 EXEMPT = {"dz": (), "dy": ("HRC-I",)}  # detectors that get no constant
 

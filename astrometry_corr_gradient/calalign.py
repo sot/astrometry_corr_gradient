@@ -25,6 +25,8 @@ from astropy.table import Table
 from cxotime import CxoTime
 
 MATRICES_PATH = Path(__file__).parent / "data" / "calalign_matrices.ecsv"
+# where today's CALDB stops: the latest shipped CALALIGN file's start (N0010)
+LAST_SHIPPED_START = "2021-07-02T12:00:00"
 # each CALALIGN file version's CALDB release (as astromon's calalign_from_files has it)
 CALDB_RELEASE_OF_FILE_VERSION = {"N0008": "4.4.4", "N0009": "4.6.2", "N0010": "4.10.0"}
 

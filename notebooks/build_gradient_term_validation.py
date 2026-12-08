@@ -56,9 +56,11 @@ the tables give the same percentiles of |dz| and |dy|.
 - **The module's numbers** come back exactly from the calibration set.
 - **The mock N0011 matrices work.** Before 2021-07-02 they leave today's CALDB
   as is. From 2021Q4 on, each quarter's median is at zero, as intended.
-  2021Q3's dz median is 0.005": two of its sources are on 2021-07-01, before
-  the first mock matrix, so they keep today's CALDB.
-- **The term helps in every period.** dr r68 / r90 drops from 0.353" / 0.586"
+  2021Q3's medians are 0.005" in dz and -0.013" in dy: four of its sources
+  come before the first mock matrix, which starts with the last shipped file at
+  2021-07-02 12:00 (two on 2021-07-01, two that morning), so they keep today's
+  CALDB.
+- **The term helps in every period.** dr r68 / r90 drops from 0.353" / 0.585"
   to 0.289" / 0.481" before 2021-07-02, and from 0.585" / 0.861" to 0.385" /
   0.621" since.
 - **The plan beats lagging throughout since 2021-07-02**, by 0.048" in r68 and
@@ -87,6 +89,7 @@ from update_gradient_term_data import (
 
 from astrometry_corr_gradient import calibration, gradient_term
 from astrometry_corr_gradient.calalign import (
+    LAST_SHIPPED_START,
     calalign_table,
     current_caldb_matrices,
     latest_matrices,
@@ -161,7 +164,7 @@ blocks; "tie" means it doesn't.
 """
 
 code_residuals = r'''
-CUTOVER_DATE = "2021-07-02"  # today's last CALALIGN value; mock N0011 from here
+CUTOVER_DATE = LAST_SHIPPED_START  # today's last CALALIGN file starts; mock N0011 from here
 shipped = calalign_table()
 reference = latest_matrices(shipped)  # what the offsets are rebased onto
 times = Time(dates).cxcsec
@@ -205,7 +208,7 @@ print(
 )
 
 # before 2021-07-02 the mock changes nothing: today's CALDB
-before = dates < CUTOVER_DATE
+before = times < Time(CUTOVER_DATE).cxcsec
 for axis_name in AXES:
     today = offsets[axis_name] + np.asarray(inputs[f"{axis_name}_caldb_shift"], float)
     for by_axis in calaligns.values():

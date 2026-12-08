@@ -5,7 +5,9 @@ import pytest
 from astropy.table import Table, vstack
 from cxotime import CxoTime
 
+from astrometry_corr_gradient import caldb_files, mock_n0011
 from astrometry_corr_gradient.calalign import (
+    LAST_SHIPPED_START,
     calalign_table,
     current_caldb_matrices,
     current_epochs,
@@ -162,3 +164,13 @@ def test_current_epochs_can_stop_at_a_release():
     as_of = current_epochs(table, release="4.10.0")
     assert len(as_of) == 70
     assert as_of["version"][-1] == "N0010"
+
+
+def test_last_shipped_start_is_the_latest_shipped_file():
+    """Where today's CALDB stops: the latest start among the shipped files."""
+    assert secs(LAST_SHIPPED_START) == max(calalign_table()["start_secs"])
+
+
+def test_the_mock_and_the_file_builder_start_where_the_shipped_files_stop():
+    assert mock_n0011.FIRST_EPOCH == LAST_SHIPPED_START
+    assert caldb_files.QUARTERLY_FROM == LAST_SHIPPED_START

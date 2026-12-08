@@ -48,6 +48,7 @@ from astropy.io import fits
 from astropy.table import Table
 from cxotime import CxoTime
 
+from astrometry_corr_gradient.calalign import LAST_SHIPPED_START
 from astrometry_corr_gradient.calibration import quarter_label
 from astrometry_corr_gradient.gradient_term import (
     GRADIENT_MSIDS,
@@ -56,9 +57,7 @@ from astrometry_corr_gradient.gradient_term import (
 )
 
 VERSION = "N0011"
-QUARTERLY_FROM = (
-    "2021-07-02T12:00:00"  # the last shipped epoch, where quarterly matrices start
-)
+QUARTERLY_FROM = LAST_SHIPPED_START  # where the quarterly matrices start
 # the shipped files' TSTART and TSTOP count seconds from here in whole UTC days
 HEADER_TIME_ZERO = datetime(1998, 1, 1, tzinfo=UTC)
 AXIS_LETTER = {"dy": "Y", "dz": "Z"}  # dy goes with ang_y_sm, dz with ang_z_sm

@@ -2,7 +2,7 @@
 
 Made from the calibration set (notebooks/gradient_term_calibration_set.ecsv)
 with astrometry_corr_gradient.mock_n0011: one matrix per calendar quarter and
-detector from 2021-07-02, each quarter's own median for history and the
+detector from 2021-07-02 12:00, each quarter's own median for history and the
 previous quarter's from the release (RELEASE_QUARTER) on. Run it after a new
 calibration set::
 
@@ -39,7 +39,7 @@ def build(calibration: Table) -> Table:
     mock.meta.update(
         {
             "description": (
-                "mock N0011 CALALIGN matrices: one per calendar quarter and detector from 2021-07-02,"
+                "mock N0011 CALALIGN matrices: one per calendar quarter and detector from 2021-07-02 12:00,"
                 " each zeroing its quarter's median rebased offset (scripts/make_mock_n0011.py)"
             ),
             "caldb_release": f"{MOCK_RELEASE}, a placeholder",
