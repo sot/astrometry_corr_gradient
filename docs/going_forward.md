@@ -149,8 +149,11 @@ with mock matrices. Still to write:
 ## Open questions
 
 - A pipeline check of the matrix update, like the 23059 fid-shift test: one
-  observation with an N0011 file against the shipped one, to see the attitude
-  move by the matrix change and dy, dz stay put.
+  observation with an N0011 file against the shipped one. In the final asol
+  `asp_offaxis_corr` has folded dy, dz and dtheta into q_att, so check that
+  the X-ray positions move by the matrix change (`scripts/compare_asol.py`)
+  and that the fid solution it keeps, `ady` and `adz`, does not change: the
+  update goes through the attitude, not the fid fit.
 - Timing: Q's file can only be made once Q−1's observations are in astromon,
   so Q's first weeks are processed with the file before (each interval gets
   the file valid at its start among those released by then). Is that
