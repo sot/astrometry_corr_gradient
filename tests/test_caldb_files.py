@@ -56,15 +56,35 @@ def shipped_offsets(number: int, detector: str) -> tuple[float, float, float]:
     )
 
 
+def fid_alignment(detector: str) -> np.ndarray:
+    """A detector's ACA_MISALIGN @ ACA_SC_ALIGN @ FTS_MISALIGN, the same in every shipped file, as in the real ones."""
+    position = DETECTORS.index(detector)
+    return misalign_matrix(30.0 + position, -20.0 + position, 0.002 * position)
+
+
 def write_shipped(path, number: int, start: str) -> None:
-    """A minimal shipped CALALIGN file: CALALIGN (lookup key ALIGN) and PERIFIDCORR."""
+    """A minimal shipped CALALIGN file: CALALIGN (lookup key ALIGN) and PERIFIDCORR.
+
+    ACA_SC_ALIGN is the identity and FTS_MISALIGN makes each detector's
+    ACA_MISALIGN @ ACA_SC_ALIGN @ FTS_MISALIGN the same in every file, as in
+    every real shipped file.
+    """
     matrices = np.array(
         [misalign_matrix(*shipped_offsets(number, detector)) for detector in DETECTORS]
+    )
+    nominal = np.array([np.eye(3) for _ in DETECTORS])
+    fts = np.array(
+        [
+            matrix.T @ fid_alignment(detector)
+            for matrix, detector in zip(matrices, DETECTORS, strict=True)
+        ]
     )
     calalign = fits.BinTableHDU.from_columns(
         [
             fits.Column(name="INSTR_ID", format="9A", array=np.array(DETECTORS)),
+            fits.Column(name="ACA_SC_ALIGN", format="9D", dim="(3,3)", array=nominal),
             fits.Column(name="ACA_MISALIGN", format="9D", dim="(3,3)", array=matrices),
+            fits.Column(name="FTS_MISALIGN", format="9D", dim="(3,3)", array=fts),
         ],
         name="CALALIGN",
     )
@@ -339,6 +359,38 @@ def test_quarterly_file_has_the_quarters_offsets_and_the_shipped_roll(shipped_di
         assert dy == pytest.approx(85.1 + position, abs=1e-9)
         assert dz == pytest.approx(50.8 + position, abs=1e-9)
         assert roll == pytest.approx(shipped_offsets(2, detector.strip())[2], abs=1e-9)
+
+
+def test_quarterly_file_keeps_each_detectors_fid_alignment(shipped_dir):
+    """FTS_MISALIGN takes the opposite turn, so ACA_MISALIGN @ ACA_SC_ALIGN @ FTS_MISALIGN stays the shipped one.
+
+    asp_solve fits the fid lights with that product (fid frame to ACA frame)
+    and the attitude with ACA_MISALIGN alone, so only the attitude moves; every
+    shipped update has kept the product, as astromon's set_calalign_offsets.py
+    does.
+    """
+    plan = file_plan(shipped_epochs(shipped_dir), made_up_references(), QUARTERLY_FROM)
+    hdus = build_file(
+        plan[9],  # 2021Q4
+        COEFFICIENTS,
+        SIGMAS,
+        made_up_references(),
+        quarterly_table(),
+        made="2026-12-02T12:00:00",
+    )
+    data = hdus["CALALIGN"].data
+    for row in data:
+        detector = row["INSTR_ID"].strip()
+        aca = np.asarray(row["ACA_MISALIGN"])
+        fts = np.asarray(row["FTS_MISALIGN"])
+        product = aca @ np.asarray(row["ACA_SC_ALIGN"]) @ fts
+        assert np.allclose(product, fid_alignment(detector), rtol=0, atol=1e-13)
+        assert np.allclose(fts @ fts.T, np.eye(3), rtol=0, atol=1e-13)
+        # the quarterly ACA_MISALIGN differs from the template's, so FTS_MISALIGN must too
+        template_fts = misalign_matrix(*shipped_offsets(2, detector)).T @ fid_alignment(
+            detector
+        )
+        assert not np.allclose(fts, template_fts, rtol=0, atol=1e-9)
 
 
 def test_write_file_set_writes_every_file_with_good_checksums(shipped_dir, tmp_path):

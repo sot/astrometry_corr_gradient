@@ -11,7 +11,10 @@ this package's numbers:
 - **CALALIGN.** Before ``quarterly_from``, the shipped matrices, unchanged.
   From it, the quarterly matrices: each detector's ACA_MISALIGN with that
   quarter's dy and dz (``data/calalign_mock_n0011.ecsv``) and the shipped
-  matrix's roll.
+  matrix's roll, and FTS_MISALIGN turned the other way so that
+  ``ACA_MISALIGN @ ACA_SC_ALIGN @ FTS_MISALIGN`` (the fid alignment asp_solve
+  fits with) stays the shipped one (``compensating_fts_misalign()``). So the
+  update moves the attitude only, as every shipped update did.
 - **PERIFIDCORR.** Still one row (asp_get_calib reads the first): its four
   periscope coefficients unchanged (now with their unit, deg/K, as the ECR
   gives it) and the gradient term in its normalized form, for the file's
@@ -93,6 +96,31 @@ def misalign_offsets(matrix: np.ndarray) -> tuple[float, float, float]:
         float(-quaternion.pitch * 3600),
         float(quaternion.roll),
     )
+
+
+def compensating_fts_misalign(
+    new_aca_misalign: np.ndarray,
+    aca_misalign: np.ndarray,
+    aca_sc_align: np.ndarray,
+    fts_misalign: np.ndarray,
+) -> np.ndarray:
+    """The FTS_MISALIGN that goes with a new ACA_MISALIGN, keeping the fid alignment as it was.
+
+    asp_solve fits the fid lights with ``ACA_MISALIGN @ ACA_SC_ALIGN @
+    FTS_MISALIGN`` (fid frame to ACA frame) and turns the ACA attitude into the
+    spacecraft's with ACA_MISALIGN and ACA_SC_ALIGN alone. Keeping that product
+    means an alignment update moves the attitude and leaves the fid solution
+    (dy, dz, dtheta) alone; every shipped CALALIGN update keeps it, as astromon's
+    ``set_calalign_offsets.py`` does. The matrices are rotations, so each
+    transpose is its inverse.
+
+    >>> turn = misalign_matrix(0.3, -0.2, 0.0)
+    >>> fts = compensating_fts_misalign(turn, np.eye(3), np.eye(3), np.eye(3))
+    >>> bool(np.allclose(turn @ fts, np.eye(3), rtol=0, atol=1e-15))
+    True
+    """
+    fid_alignment = aca_misalign @ aca_sc_align @ fts_misalign
+    return aca_sc_align.T @ new_aca_misalign.T @ fid_alignment
 
 
 def shipped_epochs(folder: str | Path) -> Table:
@@ -352,9 +380,18 @@ def build_file(
         raw = hdus["CALALIGN"].data.view(np.ndarray)  # records as stored
         for position, detector in enumerate(raw["INSTR_ID"]):
             dy, dz = offsets[bytes(detector).decode().strip()]
-            roll = misalign_offsets(np.asarray(raw["ACA_MISALIGN"][position]))[2]
-            raw["ACA_MISALIGN"][position] = misalign_matrix(dy, dz, roll)
+            shipped_aca = np.asarray(raw["ACA_MISALIGN"][position], float)
+            roll = misalign_offsets(shipped_aca)[2]
+            new_aca = misalign_matrix(dy, dz, roll)
+            raw["FTS_MISALIGN"][position] = compensating_fts_misalign(
+                new_aca,
+                shipped_aca,
+                np.asarray(raw["ACA_SC_ALIGN"][position], float),
+                np.asarray(raw["FTS_MISALIGN"][position], float),
+            )
+            raw["ACA_MISALIGN"][position] = new_aca
         history.append(f"ACA_MISALIGN: quarterly matrices for {quarter}")
+        history.append("FTS_MISALIGN: turned back, fid alignment as shipped")
     periscope = {name: hdus["PERIFIDCORR"].data[name][0] for name in PERISCOPE_COLUMNS}
     row = perifidcorr_row(periscope, coefficients, sigmas, reference)
     hdus[hdus.index_of("PERIFIDCORR")] = perifidcorr_hdu(hdus["PERIFIDCORR"], row)

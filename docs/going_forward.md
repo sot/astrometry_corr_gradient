@@ -104,7 +104,16 @@ least 10 observations), and never change afterwards.
    has a constant C (none for HRC-I in dy). The matrix is
    `reference − (L + C)`, so observations processed with it have Q−1's median
    offset at zero. This is what `mock_n0011.mock_matrices()` does for the mock
-   N0011 today. FTS_MISALIGN is carried over from the previous file.
+   N0011 today. FTS_MISALIGN turns the other way, so that
+   `ACA_MISALIGN @ ACA_SC_ALIGN @ FTS_MISALIGN` stays the same
+   (`caldb_files.compensating_fts_misalign()`). `asp_solve` fits the fid
+   lights with that product and turns the ACA attitude into the spacecraft's
+   with ACA_MISALIGN alone, so the update moves the attitude and leaves the
+   fid solution (dy, dz, dtheta) alone. Every shipped CALALIGN update
+   (1999–2021) kept the product to 0.0000″, as astromon's
+   `scripts/calalign/set_calalign_offsets.py` does. Changing ACA_MISALIGN
+   alone would also turn the fid fit, which would put the turn into dy and dz
+   and most likely undo it in the X-ray positions.
 4. **References:** the medians of OOBAGRD3 and OOBAGRD6 over Q−1's
    observations, one value per observation
    (`calibration.quarter_references()` with `lagging_from`). The matrix and the
@@ -139,11 +148,13 @@ with mock matrices. Still to write:
 
 ## Open questions
 
-- Is FTS_MISALIGN updated in today's CALALIGN updates, or always carried over?
+- A pipeline check of the matrix update, like the 23059 fid-shift test: one
+  observation with an N0011 file against the shipped one, to see the attitude
+  move by the matrix change and dy, dz stay put.
 - Timing: Q's file can only be made once Q−1's observations are in astromon,
   so Q's first weeks are processed with the file before (each interval gets
-  the file valid at its start among those released by then). Is that acceptable, or should Q's file use
-  Q−2?
+  the file valid at its start among those released by then). Is that
+  acceptable, or should Q's file use Q−2?
 - How often to refit the coefficients and sigmas.
 - Column names in PERIFIDCORR (`GRAD_*`, `SIG_*`, `REF_*`) are placeholders,
   for CXC to confirm.
