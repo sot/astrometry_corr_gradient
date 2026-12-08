@@ -121,7 +121,7 @@ least 10 observations), and never change afterwards.
 5. **Coefficients and sigmas stay as they are** until a recalibration.
 6. **Write the file** from the latest N0011 file as the template, with
    `caldb_files` (PERIFIDCORR one row; TSTART and TSTOP as the shipped files
-   count them), and check it.
+   count them), and check it with `scripts/check_calalign_files.py`.
 7. **Review:** rerun the validation notebook; look at Q−1's offsets with the
    new matrix and term.
 8. **Update this package's data** (`scripts/update_gradient_term_data.py`),

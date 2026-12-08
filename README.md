@@ -69,6 +69,11 @@ quarter.
   software reads them.
   Untouched extensions are written back byte for byte. Nothing is written
   into a CALDB.
+- `scripts/check_calalign_files.py`: checks a set of those files the way the
+  CALDB lookup uses them, without the building code: each matched source's
+  matrix and term against what the validation applies, the fid alignment
+  (ACA_MISALIGN @ ACA_SC_ALIGN @ FTS_MISALIGN) the same in every file, and
+  every file's references (`python scripts/check_calalign_files.py OUT_DIR`).
 - `notebooks/`: the calibration, the prototype for the developers, and the
   residual check. Each notebook is built by its `build_*.py` script.
 - `docs/going_forward.md`: what astromon has to change once the pipeline
