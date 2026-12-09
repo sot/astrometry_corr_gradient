@@ -50,7 +50,9 @@ alone.
    temperature difference between two periscope thermistors (RT 505 to RT 504,
    and RT 507 to RT 506, as the OBC files describe them), so these K are delta
    K. In the aspect pipeline, the means `aca_corr_fid` already computes for the
-   periscope correction.
+   periscope correction: over the fid time range, from the first to the last
+   good fid centroid of the interval. (The calibration averaged over each
+   dwell instead; on obsid 23059 the two give terms within 0.0005".)
 2. **Coefficients and sigmas:** k3 and k6 for the axis (deg per sigma) and s3
    and s6 (K), from PERIFIDCORR's `GRAD_*` and `SIG_*` columns. This is the
    same CALALIGN file and row that give the periscope coefficients: the file
@@ -72,9 +74,6 @@ alone.
 
 **Still open:**
 
-- The averaging window: `aca_corr_fid`'s fid time range, the dwell (as the
-  calibration averaged), or the observation's GTI span. On obsid 23059 the
-  fid-range and dwell means give terms within 0.0005".
 - The PERIFIDCORR column names (`GRAD_*`, `SIG_*`, `REF_*`) and the header
   keyword names are placeholders until CXC's conventions settle them.
 

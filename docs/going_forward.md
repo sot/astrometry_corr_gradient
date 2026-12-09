@@ -11,7 +11,8 @@ The aspect pipeline changes are described for the developers in
 
 - Each aspect interval is its own pipeline run. It picks its own CALALIGN
   file (the one valid at the interval's start), averages its own gradients
-  and applies its own term. An observation split into intervals gets one term
+  over `aca_corr_fid`'s fid time range (the first to the last good fid
+  centroid, as for the periscope correction) and applies its own term. An observation split into intervals gets one term
   per interval.
 - The term and the numbers behind it go into the ACACENT header and that
   interval's asol header: `GTRMAPP` (applied, or why not), `GTRM_DY` and

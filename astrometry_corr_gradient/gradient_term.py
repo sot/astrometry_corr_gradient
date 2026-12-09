@@ -13,10 +13,11 @@ What to implement, for each observation, on each axis (dz and dy)::
     term = c3 * (OOBAGRD3 - ref3) + c6 * (OOBAGRD6 - ref6)
 
 - OOBAGRD3, OOBAGRD6: the observation's mean of each gradient, in K. In the
-  aspect pipeline, the means aca_corr_fid already computes (below). The
-  calibration averaged cheta's 5-minute means over the dwell (from the end of
-  its maneuver to the start of the next), with telemetry in safing intervals
-  masked.
+  aspect pipeline, the means aca_corr_fid already computes, over the fid time
+  range (below). The calibration averaged cheta's 5-minute means over the
+  dwell (from the end of its maneuver to the start of the next), with
+  telemetry in safing intervals masked; on 23059 the two windows give terms
+  within 0.0005".
 - c3, c6: ``COEFFICIENTS``, deg per K, as the periscope correction's
   coefficients in CALALIGN's PERIFIDCORR. One pair per axis for the whole
   mission.
@@ -84,9 +85,6 @@ The same term, normalized::
 
 Still open:
 
-- The averaging window: aca_corr_fid's fid time range, the dwell (as in the
-  calibration), or the observation's GTI span. On 23059 the fid-range and
-  dwell means give terms within 0.0005".
 - The reference table starts at 1999Q3, the first quarter with gradient
   telemetry (cheta's OOBAGRD3 and OOBAGRD6 start at launch, 1999:204). Rows
   before 2004 (basis ``dwells``) come from telemetry alone: the median over
