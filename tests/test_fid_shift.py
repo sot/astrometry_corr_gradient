@@ -164,6 +164,17 @@ def test_fid_shift_names_the_reference_row_whose_span_holds_the_date():
     assert shift["quarter"] == "2020Q2"
 
 
+def test_fid_shift_carries_the_means_and_the_references_it_used():
+    means = {"OOBAGRD3": -0.26719, "OOBAGRD6": 0.14234}
+    shift = fid_shift(DATE, means)
+    references = gradient_term.reference_table()
+    row = references[references["quarter"] == "2025Q3"][0]
+    assert shift["means"] == means
+    assert shift["references"] == {
+        name: pytest.approx(float(row[name])) for name in gradient_term.GRADIENT_MSIDS
+    }
+
+
 def test_fid_shift_refuses_a_quarter_without_a_reference():
     with pytest.raises(ValueError, match="reference"):
         fid_shift("1999-06-01T00:00:00", {"OOBAGRD3": 0.9, "OOBAGRD6": 0.04})
@@ -182,6 +193,8 @@ def test_apply_fid_shift_moves_fid_rows_only_and_records_it(tmp_path):
         "dy_arcsec": 0.36,
         "dz_arcsec": -0.72,
         "quarter": "2025Q3",
+        "means": {"OOBAGRD3": -0.26719, "OOBAGRD6": 0.14234},
+        "references": {"OOBAGRD3": -0.31, "OOBAGRD6": 0.12},
     }
     apply_fid_shift(tmp_path / "acen.fits", tmp_path / "shifted.fits", [0], shift)
     with fits.open(tmp_path / "shifted.fits") as hdus:
@@ -195,8 +208,14 @@ def test_apply_fid_shift_moves_fid_rows_only_and_records_it(tmp_path):
         assert (
             data["ang_y_sm"].dtype.kind == "f" and data["ang_y_sm"].dtype.itemsize == 4
         )
+        assert header["GTRMAPP"] == "APPLIED"
         assert header["GTRM_DY"] == pytest.approx(1e-4)  # deg, as ang_y_sm
         assert header["GTRM_DZ"] == pytest.approx(-2e-4)
+        assert header["GTRM_G3"] == pytest.approx(-0.26719)  # K
+        assert header["GTRM_G6"] == pytest.approx(0.14234)
+        assert header["GTRM_R3"] == pytest.approx(-0.31)
+        assert header["GTRM_R6"] == pytest.approx(0.12)
+        assert "GTRM_QTR" not in header and "GTRM_VER" not in header
         assert any("gradient term" in str(line) for line in header["HISTORY"])
     with fits.open(tmp_path / "acen.fits") as hdus:
         assert hdus[1].data["ang_y_sm"][0] == pytest.approx(

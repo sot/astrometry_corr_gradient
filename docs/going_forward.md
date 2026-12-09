@@ -16,7 +16,12 @@ The aspect pipeline changes are described for the developers in
 - The term and the numbers behind it go into the ACACENT header and that
   interval's asol header: `GTRMAPP` (applied, or why not), `GTRM_DY` and
   `GTRM_DZ` (deg), `GTRM_G3` and `GTRM_G6` (mean gradients, K), `GTRM_R3` and
-  `GTRM_R6` (references, K), `GTRM_QTR`, `GTRM_VER`. `asp_solve` has to write
+  `GTRM_R6` (references, K). These are the values that change from interval
+  to interval (the means) or quarter to quarter (the references). The
+  coefficients (k, SIG) do not go in: they stay the same until a refit, and
+  `CALDBVER` plus the interval's start time already identify the file they
+  came from. Neither does the file name, the reference quarter or a version
+  tag, for the same reason. `asp_solve` has to write
   them explicitly: the header library the pipeline copies headers with only
   carries a fixed keyword list, which is why the keywords did not reach the
   asol in the 23059 test.

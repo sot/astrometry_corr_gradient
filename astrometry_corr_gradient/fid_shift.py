@@ -138,6 +138,9 @@ def mean_gradients(
 def fid_shift(date: str, means: dict[str, float]) -> dict:
     """This observation's fid shift: the gradient term in degrees, and in arcsec for the logs.
 
+    Also the mean gradients and the reference values (K) it came from, for the
+    header keywords, and the reference row's quarter, for the logs.
+
     Raises
     ------
     ValueError
@@ -157,6 +160,10 @@ def fid_shift(date: str, means: dict[str, float]) -> dict:
         "ang_y_deg": ang_y_deg,
         "ang_z_deg": ang_z_deg,
         "quarter": str(references["quarter"][row]),
+        "means": dict(means),
+        "references": {
+            name: float(references[name][row]) for name in gradient_term.GRADIENT_MSIDS
+        },
     }
 
 
@@ -181,6 +188,7 @@ def apply_fid_shift(
             )
         )
         header = table.header
+        header["GTRMAPP"] = ("APPLIED", "gradient absolute corr applied")
         header["GTRM_DY"] = (
             shift["ang_y_deg"],
             "[deg] gradient term dy, off ang_y_sm",
@@ -189,7 +197,16 @@ def apply_fid_shift(
             shift["ang_z_deg"],
             "[deg] gradient term dz, off ang_z_sm",
         )
-        header["GTRM_QTR"] = (shift["quarter"], "gradient term reference quarter")
+        for number, name in zip("36", gradient_term.GRADIENT_MSIDS, strict=True):
+            header[f"GTRM_G{number}"] = (
+                shift["means"][name],
+                f"[K] mean {name} over the fid time range",
+            )
+        for number, name in zip("36", gradient_term.GRADIENT_MSIDS, strict=True):
+            header[f"GTRM_R{number}"] = (
+                shift["references"][name],
+                f"[K] reference {name}",
+            )
         header["HISTORY"] = (
             f"gradient term: fid slots {slots} ang_y_sm -= {shift['ang_y_deg']:.9f} deg,"
             f" ang_z_sm -= {shift['ang_z_deg']:.9f} deg"
