@@ -2,8 +2,11 @@
 
 This correction is applied as a shift of the fid centroids, in aca_corr_fid.
 Its size is the gradient term, which corrects each observation's dz and dy
-for the periscope gradients OOBAGRD3 and OOBAGRD6. CALALIGN is unchanged; the
-correction goes on top of it.
+for the periscope gradients OOBAGRD3 and OOBAGRD6. Its numbers reach the
+pipeline through the CALDB, as new columns in CALALIGN's PERIFIDCORR
+(``caldb_files``): one CALALIGN file per reference span, with new quarterly
+matrices from 2021-07-02 on. This file is the reference implementation and
+the source of those numbers.
 
 What to implement, for each observation, on each axis (dz and dy)::
 
@@ -28,11 +31,14 @@ What to implement, for each observation, on each axis (dz and dy)::
   drifts over the mission as the gradients drift (about 3" in dy and 2" in dz
   since 2004). Subtracting the span's references removes that drift: the
   correction's median over a span is close to zero, and each span's median
-  offset stays where CALALIGN puts it.
+  offset stays where CALALIGN puts it. In the pipeline there is no date to
+  look up: the CALALIGN file the CALDB picks at the aspect interval's start
+  carries its span's row (REF_OOBAGRD3, REF_OOBAGRD6).
 - The term is in degrees: the expected X-ray minus catalog offset (times 3600
   for arcsec). The corrected offset is the observed one minus the term.
-- No term if a gradient is missing or no row's span holds the time: the term
-  is 0 and the observation is flagged.
+- No term if a gradient is missing or no row's span holds the time (in the
+  pipeline: or the CALALIGN file has no gradient columns): the term is 0 and
+  the observation is flagged.
 - Check an implementation against ``vector_table()``, the test vectors.
 
 Applying it: shift the fid centroids. In ``aca_corr_fid`` (ds15
@@ -73,6 +79,8 @@ The same term, normalized::
 - k3, k6: ``coefficients_per_sigma()``, c x s: the degrees for a one-sigma
   move, so the two gradients compare directly. The sigmas cancel, so they
   change k but never the term; k and s go together.
+- PERIFIDCORR stores this form: GRAD_Y_OOBAGRD3 and the rest are k, SIG_* are
+  s and REF_* are ref3 and ref6 (``caldb_files.perifidcorr_row()``).
 
 Still open:
 
