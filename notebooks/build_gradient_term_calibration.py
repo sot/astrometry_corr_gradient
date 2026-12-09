@@ -29,6 +29,8 @@ From an astromon database to the gradient term's numbers. The code is in
 3. **Calibration set:** one row per source, with OOBAGRD3 and OOBAGRD6
    averaged over each dwell.
 4. **Solve:** the coefficients, sigmas and reference table.
+5. **The numbers:** the coefficients in both forms, why each span has a
+   reference (the drift it removes), and the reference table.
 
 The only setting is `DATABASE`, the astromon database, which is read and never
 written. The CALALIGN matrices are this repo's copy. The telemetry comes from
@@ -51,6 +53,7 @@ import numpy as np
 from astropy import units as u
 from astropy.table import Table
 from astropy.time import Time
+from IPython.display import Markdown, display
 
 os.environ.setdefault("SKA", "/Users/jean/ska")
 # this checkout's package and scripts, before any installed copy
@@ -214,14 +217,27 @@ print(
 markdown_solve = """\
 ## 4. Solve, and compare with the module
 
-The coefficients use every source with both gradients; the sigmas, those of
-the last 5 years (20 complete quarters). The reference table uses one value per observation, since an observation's
-sources share its gradients. Each row covers its calendar quarter, except that
-a boundary moves to an N0009 or N0010 CALALIGN start inside a quarter
-(`calibration.reference_spans()`); the coefficients and sigmas keep calendar
-quarters. History uses each row's own medians; from the release quarter on,
-the previous quarter's. The quarter still filling uses the previous quarter's
-too.
+The term on each axis is `c3 * (OOBAGRD3 - ref3) + c6 * (OOBAGRD6 - ref6)`.
+
+- **Coefficients** c3 and c6, per axis (`calibration.fit_coefficients()`):
+  fit within calendar quarters. Each quarter's mean is taken out of the
+  rebased offset and of both gradients, then one least-squares fit with no
+  intercept, over every source with both gradients. So they follow how the
+  offsets move with the gradients inside a quarter (weeks to months), not the
+  slow drift over the years. Fit in arcsec per K, given in deg per K, as the
+  periscope correction's coefficients.
+- **Sigmas** s3 and s6 (`calibration.recent_sigma()`): each gradient's
+  standard deviation over the sources of the last 5 years (20 complete
+  quarters). They only scale the per-sigma form CALALIGN stores (section 5)
+  and cancel in the term.
+- **References** ref3 and ref6 (`calibration.quarter_references()`): each
+  gradient's median over a span's observations, one value per observation,
+  since an observation's sources share its gradients. Each span is its
+  calendar quarter, except that a boundary moves to an N0009 or N0010
+  CALALIGN start inside a quarter (`calibration.reference_spans()`); the
+  coefficients and sigmas keep calendar quarters. History uses each span's
+  own medians; from the release quarter on, the previous quarter's. The
+  quarter still filling uses the previous quarter's too.
 """
 
 code_solve = r"""
@@ -266,6 +282,157 @@ for name in gradient_term.GRADIENT_MSIDS:
     )
 """
 
+markdown_numbers = """\
+## 5. The numbers
+
+The module's numbers (`gradient_term.py`), which section 4 compares with this
+fit: the coefficients in both forms, why each span has a reference, and the
+reference table.
+
+### 5a. Coefficients
+
+Two ways to write the same term:
+
+- **Per K:** `term = c3 * (OOBAGRD3 - ref3) + c6 * (OOBAGRD6 - ref6)`
+- **Per sigma:** `term = k3 * (OOBAGRD3 - ref3) / s3 + k6 * (OOBAGRD6 - ref6) / s6`
+
+**k** = c x s is the degrees for a one-sigma move (also shown in arcsec), so
+the two gradients compare directly. The sigmas cancel: they change k, never
+the term.
+
+CALALIGN's PERIFIDCORR holds the per-sigma form: `GRAD_Y_OOBAGRD3`,
+`GRAD_Y_OOBAGRD6`, `GRAD_Z_OOBAGRD3` and `GRAD_Z_OOBAGRD6` are k,
+`SIG_OOBAGRD3` and `SIG_OOBAGRD6` are s, and `REF_OOBAGRD3` and
+`REF_OOBAGRD6` the span's references (`caldb_files.perifidcorr_row()`). k
+and s stay the same in every file until the coefficients are refit.
+"""
+
+code_coefficients = r"""
+per_sigma = gradient_term.coefficients_per_sigma()
+header = "| axis | gradient | c (deg per K) | s (K) | k (deg per sigma) | k (arcsec per sigma) |"
+table_rows = [
+    f"| {axis_name} | {name} | {gradient_term.COEFFICIENTS[axis_name][name]:.4e}"
+    f" | {gradient_term.SIGMAS[name]} | {per_sigma[axis_name][name]:.3e}"
+    f" | {3600 * per_sigma[axis_name][name]:.4f} |"
+    for axis_name in gradient_term.AXES
+    for name in gradient_term.GRADIENT_MSIDS
+]
+display(Markdown("\n".join([header, "|---|---|---|---|---|---|", *table_rows])))
+"""
+
+markdown_drift = """\
+### 5b. Why the references: removing the drift
+
+With fixed coefficients for the whole mission, `c3 * OOBAGRD3 + c6 * OOBAGRD6`
+drifts over the mission, because the gradients drift: OOBAGRD3 from about
+0.85 K in 2004 to about -0.35 K now, and OOBAGRD6 from about 0.04 K to 0.14 K.
+That comes to about 3" in dy and 2" in dz since 2004 (first table below). The
+term should not take out that slow drift; CALALIGN's matrices handle the slow
+changes in the offsets. The coefficients were fit within each quarter, so
+they only describe how the offsets follow the gradients over weeks to months.
+
+The references remove the drift. Each span's reference is the median of each
+gradient over its observations, and the term is measured from it. This takes
+out the term's typical value in each span, so over a span's own observations
+the term's median is close to zero (second table below). It is not exactly
+zero, because the medians are taken of each gradient, not of the term. The
+term then removes only how each observation differs from the span's typical
+one, which narrows the scatter; each span's median offset stays where
+CALALIGN puts it.
+
+Past spans use their own observations. A new quarter's observations are
+processed before the quarter is over, so from the release on each new quarter
+uses the previous quarter's medians: the table gains a row, and the CALDB a
+CALALIGN file, each quarter. Over such a span the term's median need not be
+near zero; the quarter still filling, which uses the previous quarter's
+references already, is shown separately below.
+
+The drift the references remove: the term at each quarter's typical
+gradients, `c3 * ref3 + c6 * ref6`, every second year:
+"""
+
+code_drift = r"""
+module_references = gradient_term.reference_table()
+drift = module_references["quarter", "OOBAGRD3", "OOBAGRD6"]
+for axis_name in gradient_term.AXES:
+    drift[f"{axis_name} drift"] = np.round(
+        3600  # deg to arcsec
+        * sum(
+            gradient_term.COEFFICIENTS[axis_name][name]
+            * np.asarray(module_references[name], float)
+            for name in gradient_term.GRADIENT_MSIDS
+        ),
+        2,
+    )
+    drift[f"{axis_name} drift"].unit = "arcsec"
+every_second_year = sorted(set(range(0, len(drift), 8)) | {len(drift) - 1})
+drift[every_second_year].pprint(max_width=-1)
+"""
+
+code_span_medians = r"""
+# the term's median over each span's observations (one value per observation),
+# for the spans made from matched sources
+_, first_rows = np.unique(np.asarray(calibration_table["obsid"]), return_index=True)
+observations = calibration_table[np.sort(first_rows)]
+observation_gradients = {
+    name: np.asarray(observations[name], float) for name in gradient_term.GRADIENT_MSIDS
+}
+observation_terms = gradient_term.gradient_term(
+    observations["date"], observation_gradients
+)
+span_rows = gradient_term.reference_rows(observations["date"], module_references)
+usable = (span_rows >= 0) & ~observation_terms["no_telemetry"]
+spans = []
+for row in np.unique(span_rows[usable]):
+    if module_references["basis"][row] != "matched":
+        continue
+    in_span = usable & (span_rows == row)
+    spans.append(
+        {
+            "quarter": str(module_references["quarter"][row]),
+            "references from": str(module_references["from_quarter"][row]),
+            "observations": int(in_span.sum()),
+            "dy median": 3600 * float(np.median(observation_terms["dy"][in_span])),
+            "dz median": 3600 * float(np.median(observation_terms["dz"][in_span])),
+        }
+    )
+spans = Table(rows=spans)
+own = spans["quarter"] == spans["references from"]
+for axis_name in ("dy", "dz"):
+    size = np.abs(spans[f"{axis_name} median"][own])
+    print(
+        f"{axis_name}: over {int(own.sum())} spans' own observations, the term's median is"
+        f' typically {np.median(size):.4f}" (median of its size), at most {np.max(size):.3f}"'
+    )
+for name in ("dy median", "dz median"):
+    spans[name].format = "+.3f"
+    spans[name].unit = "arcsec"
+print()
+print("spans that use another quarter's references:")
+spans[~own].pprint(max_width=-1)
+"""
+
+markdown_references = """\
+### 5c. Reference table
+
+One row per calendar quarter. Observations from its `start` to its `stop`
+(UTC) use its OOBAGRD3 and OOBAGRD6, in K, as ref3 and ref6. The span is the
+quarter, except that a boundary moves to an N0009 or N0010 CALALIGN start
+inside a quarter: 2003Q3 starts on 2003-06-09, 2007Q1 on 2006-12-10, 2012Q4
+on 2012-09-13, 2013Q1 on 2013-01-19, and each third quarter from 2013 to 2021
+on July 2, when that year's CALALIGN file starts. Each row goes into the
+CALALIGN files that start in its span (`REF_OOBAGRD3`, `REF_OOBAGRD6`): one
+file, or more in the early years, where a shipped file starts inside the span.
+`from_quarter` is the quarter whose observations made the row; `observations`
+is how many. `basis` is `matched` for rows from observations with matched
+sources (2004 on) and `dwells` for rows from every dwell's telemetry (1999Q3
+to 2003Q4, `scripts/make_early_references.py`).
+"""
+
+code_references = r"""
+module_references.pprint(max_lines=-1, max_width=-1)
+"""
+
 markdown_notes = """\
 ## Notes
 
@@ -300,6 +467,13 @@ nb.cells = [
     nbf.v4.new_code_cell(code_save.strip("\n")),
     nbf.v4.new_markdown_cell(markdown_solve),
     nbf.v4.new_code_cell(code_solve.strip("\n")),
+    nbf.v4.new_markdown_cell(markdown_numbers),
+    nbf.v4.new_code_cell(code_coefficients.strip("\n")),
+    nbf.v4.new_markdown_cell(markdown_drift),
+    nbf.v4.new_code_cell(code_drift.strip("\n")),
+    nbf.v4.new_code_cell(code_span_medians.strip("\n")),
+    nbf.v4.new_markdown_cell(markdown_references),
+    nbf.v4.new_code_cell(code_references.strip("\n")),
     nbf.v4.new_markdown_cell(markdown_notes),
 ]
 

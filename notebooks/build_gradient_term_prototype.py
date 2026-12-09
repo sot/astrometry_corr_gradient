@@ -83,11 +83,12 @@ centroids, step by step in Python and then in `aca_corr_fid`'s C; a worked
 example with the header keywords it should write; and the test in the aspect
 pipeline.
 
-How the numbers are made, for background: `astrometry_corr_gradient/gradient_term.py`
-(the coefficients, the references and why each span has its own),
-`gradient_term_calibration.ipynb` (the fit), `gradient_term_validation.ipynb`
-(that the term works), and `docs/going_forward.md` (astromon and the
-quarterly update).
+How the numbers are made, for background: `gradient_term_calibration.ipynb`
+(the fit; the coefficients in both forms; why each span has its own
+reference, the drift it removes; the reference table),
+`gradient_term_validation.ipynb` (that the term works),
+`astrometry_corr_gradient/gradient_term.py` (the numbers themselves), and
+`docs/going_forward.md` (astromon and the quarterly update).
 """
 
 code_setup = r"""
