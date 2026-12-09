@@ -441,14 +441,11 @@ markdown_notes = """\
   `python scripts/make_mock_n0011.py`.
 - **A new CALALIGN file:** `python scripts/update_calalign_table.py
   /path/to/calalign` rewrites the repo's copy of the matrices.
-- **Not here yet:**
-  - averaging the gradients over each observation's GTI span instead of its
-    dwell;
-  - a check of the 1999Q3 to 2003Q4 references against X-ray positions.
-    Those rows come from telemetry alone (`scripts/make_early_references.py`;
-    the module adds them ahead of this calibration's). astromon has about
-    1,080 matched sources in 2000-2003 and no observations before
-    2000-01-31.
+- **Not here yet:** a check of the 1999Q3 to 2003Q4 references against
+  X-ray positions. Those rows come from telemetry alone
+  (`scripts/make_early_references.py`; the module adds them ahead of this
+  calibration's). astromon has about 1,080 matched sources in 2000-2003 and
+  no observations before 2000-01-31.
 """
 
 nb = nbf.v4.new_notebook()
