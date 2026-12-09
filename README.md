@@ -75,7 +75,9 @@ quarter.
   (ACA_MISALIGN @ ACA_SC_ALIGN @ FTS_MISALIGN) the same in every file, and
   every file's references (`python scripts/check_calalign_files.py OUT_DIR`).
 - `notebooks/`: the calibration, the prototype for the developers, and the
-  residual check. Each notebook is built by its `build_*.py` script.
+  residual check. Each notebook is built by its `build_*.py` script. The
+  prototype reads `notebooks/pcadD2020-10-01alignN0011.fits`, one file of the
+  set (obsid 23059's).
 - `docs/going_forward.md`: what astromon has to change once the pipeline
   applies the term, and how each quarter's CALALIGN file is made.
 
@@ -115,7 +117,10 @@ uses it instead.
 2. `python scripts/update_gradient_term_data.py` writes the numbers into
    `gradient_term.py`.
 3. `python scripts/make_mock_n0011.py` rewrites the mock N0011 matrices.
-4. Rerun `gradient_term_prototype.ipynb` and `gradient_term_validation.ipynb`.
+4. If the coefficients or sigmas changed, rebuild the CALALIGN files and copy
+   `pcadD2020-10-01alignN0011.fits` into `notebooks/`
+   (`tests/test_prototype_example_file.py` fails until then).
+5. Rerun `gradient_term_prototype.ipynb` and `gradient_term_validation.ipynb`.
 
 The astromon database is the only input from outside this repo. The
 calibration also uses the Ska environment's cheta, kadi and cxotime.

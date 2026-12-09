@@ -2,11 +2,11 @@
 
 Run this script to (re)build the notebook from scratch; the notebook itself
 is what gets committed and opened, this script is just how it's produced.
-The gradient term's code and data live in astrometry_corr_gradient/gradient_term.py; the
-notebook says what to implement, shows the coefficients, the reference table
-and the test vectors, says how to apply the term to the fid centroids in
-aca_corr_fid (with obsid 23059 as the worked example and test), then prints
-the file. gradient_term_validation.ipynb checks the residuals with it.
+The notebook is for the aspect pipeline's developers: what to implement, the
+example CALALIGN file next to it (pcadD2020-10-01alignN0011.fits), how to
+apply the term to the fid centroids in aca_corr_fid, a worked example with the
+header keywords it should write, and the 23059 pipeline test. How the numbers
+are made is in gradient_term.py and the calibration and validation notebooks.
 """
 
 from pathlib import Path
@@ -38,14 +38,9 @@ observation. So it leaves each observation's average position about where it
 was.
 
 The new correction is absolute: one constant per observation, from how far
-the observation's mean gradients are from its reference row's. It moves
+the observation's mean gradients are from its span's references. It moves
 each observation's average position, which the periscope correction leaves
 alone.
-
-The code, the numbers and the test vectors are in
-`astrometry_corr_gradient/gradient_term.py`, which needs only numpy and
-astropy. `astrometry_corr_gradient/caldb_files.py` writes the numbers into
-the CALALIGN files.
 
 **What to implement**, for each aspect interval, on dz and dy:
 
@@ -55,273 +50,110 @@ the CALALIGN files.
    temperature difference between two periscope thermistors (RT 505 to RT 504,
    and RT 507 to RT 506, as the OBC files describe them), so these K are delta
    K. In the aspect pipeline, the means `aca_corr_fid` already computes for the
-   periscope correction. The calibration averaged them over the dwell (from
-   the end of its maneuver to the start of the next), with telemetry in safing
-   intervals masked.
+   periscope correction.
 2. **Coefficients and sigmas:** k3 and k6 for the axis (deg per sigma) and s3
    and s6 (K), from PERIFIDCORR's `GRAD_*` and `SIG_*` columns. This is the
    same CALALIGN file and row that give the periscope coefficients: the file
    the CALDB lookup picks at the interval's start.
 3. **References:** ref3 and ref6 (K), from the same row's `REF_*` columns.
-   Each file carries the references of its span: its calendar quarter,
-   except next to an N0009 or N0010 CALALIGN start inside a quarter, where
-   the boundary moves to that start. So the CALDB lookup by time picks them;
-   the pipeline looks up no date. They remove the drift that fixed
-   coefficients would otherwise give over the mission; see below.
+   Each file carries its span's references, so the CALDB lookup by time picks
+   them; the pipeline looks up no date.
 4. **Result:** the term in degrees, the expected X-ray minus catalog offset
    (times 3600 for arcsec). The corrected offset is the observed one minus
    the term.
 5. **Apply:** in `aca_corr_fid`, subtract the term from every good fid
    centroid, both in degrees: `ang_y_sm -= term_dy`, `ang_z_sm -= term_dz`.
-   Details and a test below.
 6. **Record:** the term and its inputs in the ACACENT and aspect solution
-   headers (below).
+   headers.
 7. **No term** if a mean gradient is missing, or the CALALIGN file has no
    gradient columns (a CALDB from before N0011): the term is 0, and the
    headers say why.
-8. **Check:** match the test vectors below.
+8. **Check:** the example below gives the same term and header keywords.
 
 **Still open:**
 
-- The averaging window: `aca_corr_fid`'s fid time range, the dwell (as in the
-  calibration), or the observation's GTI span. On obsid 23059 the fid-range
-  and dwell means give terms within 0.0005".
-- The reference table starts at 1999Q3, the first quarter with gradient
-  telemetry (cheta's OOBAGRD3 and OOBAGRD6 start at launch, 1999:204). Rows
-  before 2004 (basis `dwells`) come from telemetry alone: the median over
-  every kadi dwell's mean, since the calibration's matched sources start in
-  2004. They are not yet checked against X-ray positions: astromon has
-  1,078 matched sources in 2000-2003 for that check, and no observations
-  before 2000-01-31, so 1999 cannot be checked.
+- The averaging window: `aca_corr_fid`'s fid time range, the dwell (as the
+  calibration averaged), or the observation's GTI span. On obsid 23059 the
+  fid-range and dwell means give terms within 0.0005".
 - The PERIFIDCORR column names (`GRAD_*`, `SIG_*`, `REF_*`) and the header
   keyword names are placeholders until CXC's conventions settle them.
 
-Below: the coefficients, the reference table, the test vectors, how to apply
-the term to the fid centroids, then the whole file.
-`docs/going_forward.md` says how astromon uses the headers and how each
-quarter's file is made.
-`gradient_term_validation.ipynb` shows that the term works.
+Below: the example CALALIGN file; how to apply the term to the fid
+centroids, step by step in Python and then in `aca_corr_fid`'s C; a worked
+example with the header keywords it should write; and the test in the aspect
+pipeline.
+
+How the numbers are made, for background: `astrometry_corr_gradient/gradient_term.py`
+(the coefficients, the references and why each span has its own),
+`gradient_term_calibration.ipynb` (the fit), `gradient_term_validation.ipynb`
+(that the term works), and `docs/going_forward.md` (astromon and the
+quarterly update).
 """
 
-code_setup = r'''
-import inspect
+code_setup = r"""
 import sys
 from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
 from astropy.table import Table
-from cxotime import CxoTime
-from IPython.display import Markdown, display
 
 # this checkout's package, before any installed copy
 sys.path.insert(0, str(Path.cwd().parent))
 from astrometry_corr_gradient import calalign, caldb_files, gradient_term
+"""
 
-# The N0011 file set, planned from this package's data (today's CALDB files
-# and the reference table), as scripts/make_calalign_files.py writes it
-shipped = calalign.current_epochs()
-file_set = caldb_files.file_plan(
-    Table(
+markdown_file = """\
+## The example CALALIGN file
+
+`pcadD2020-10-01alignN0011.fits`, next to this notebook: the N0011 file an
+aspect interval starting from 2020-10-01 to 2020-12-31 gets, obsid 23059's
+among them (the example below). It has the shipped files' extensions.
+PERIFIDCORR still has one row, with the eight new columns after the four
+periscope coefficients, all 4-byte floats. Its matrices are N0010's,
+unchanged: the quarterly matrices start on 2021-07-02. So a pipeline run with
+it in place of `pcadD2020-07-02alignN0010.fits` changes only the term.
+"""
+
+code_file = r"""
+CALALIGN_FILE = Path("pcadD2020-10-01alignN0011.fits")
+with fits.open(CALALIGN_FILE) as hdus:
+    hdus.info()
+    print()
+    print("CVSD0001 =", hdus["CALALIGN"].header["CVSD0001"])
+    for line in list(hdus["CALALIGN"].header["HISTORY"])[-3:]:
+        print("HISTORY", line)
+    print()
+    peri = hdus["PERIFIDCORR"]
+    perifidcorr = {name: peri.data[name][0] for name in peri.columns.names}
+    columns = Table(
         {
-            "path": np.array(list(shipped["file"]), dtype=object),
-            "start": list(shipped["start"]),
+            "PERIFIDCORR column": peri.columns.names,
+            "unit": [column.unit or "" for column in peri.columns],
+            "value": [float(value) for value in perifidcorr.values()],
         }
-    ),
-    gradient_term.reference_table(),
-    caldb_files.QUARTERLY_FROM,
-)
-file_starts = CxoTime(list(file_set["start"])).secs
-
-
-def n0011_perifidcorr(date: str) -> tuple[str, dict]:
-    """The N0011 file the CALDB lookup picks at ``date``, and its PERIFIDCORR row's gradient columns.
-
-    4-byte floats, as in the file. The periscope columns are left out: the
-    term doesn't use them.
-    """
-    plan_row = file_set[int(np.flatnonzero(file_starts <= CxoTime(date).secs)[-1])]
-    reference = caldb_files.reference_for(
-        gradient_term.reference_table(), str(plan_row["quarter"])
     )
-    no_periscope = {name: np.nan for name in caldb_files.PERISCOPE_COLUMNS}
-    row = caldb_files.perifidcorr_row(
-        no_periscope, gradient_term.COEFFICIENTS, gradient_term.SIGMAS, reference
+    columns["value"].format = ".6g"
+    columns.pprint(max_width=-1)
+    print()
+    shipped = calalign.calalign_table()
+    shipped = shipped[shipped["file"] == "pcadD2020-07-02alignN0010.fits"]
+    matrices = Table(
+        names=["detector", "dy", "dz", "N0010 dy", "N0010 dz"],
+        dtype=[str, float, float, float, float],
     )
-    return str(plan_row["file"]), {
-        name: np.float32(value)
-        for name, value in row.items()
-        if name not in caldb_files.PERISCOPE_COLUMNS
-    }
-'''
-
-markdown_module = """\
-## The whole file
-
-`astrometry_corr_gradient/gradient_term.py`. Its docstring, at the top, says
-what to implement; the numbers are at the end. After a new calibration set,
-`python scripts/update_gradient_term_data.py` rewrites them.
-"""
-
-code_module = r"""
-print(inspect.getsource(gradient_term))
-"""
-
-markdown_coefficients = """\
-## Coefficients
-
-Two ways to write the same term:
-
-- **Per K:** `term = c3 * (OOBAGRD3 - ref3) + c6 * (OOBAGRD6 - ref6)`
-- **Per sigma:** `term = k3 * (OOBAGRD3 - ref3) / s3 + k6 * (OOBAGRD6 - ref6) / s6`
-
-**ref3** and **ref6** are the references of the row whose span holds the
-observation, from the table below.
-**s** is each gradient's standard deviation over the last 5 years. **k** = c x s
-is the degrees for a one-sigma move (also shown in arcsec), so the two
-gradients compare directly. The sigmas cancel: they change k, never the term.
-
-PERIFIDCORR holds the per-sigma form: `GRAD_Y_OOBAGRD3`, `GRAD_Y_OOBAGRD6`,
-`GRAD_Z_OOBAGRD3` and `GRAD_Z_OOBAGRD6` are k, `SIG_OOBAGRD3` and
-`SIG_OOBAGRD6` are s, all 4-byte floats like the periscope columns. They stay
-the same in every file until the coefficients are refit.
-"""
-
-code_coefficients = r"""
-per_sigma = gradient_term.coefficients_per_sigma()
-header = "| axis | gradient | c (deg per K) | s (K) | k (deg per sigma) | k (arcsec per sigma) |"
-rows = [
-    f"| {axis_name} | {name} | {gradient_term.COEFFICIENTS[axis_name][name]:.4e}"
-    f" | {gradient_term.SIGMAS[name]} | {per_sigma[axis_name][name]:.3e}"
-    f" | {3600 * per_sigma[axis_name][name]:.4f} |"
-    for axis_name in gradient_term.AXES
-    for name in gradient_term.GRADIENT_MSIDS
-]
-display(Markdown("\n".join([header, "|---|---|---|---|---|---|", *rows])))
-print("COEFFICIENTS =", gradient_term.COEFFICIENTS)
-print("SIGMAS =", gradient_term.SIGMAS)
-print(
-    "per sigma (deg) =",
-    {
-        axis_name: {name: float(f"{k:.4e}") for name, k in by_gradient.items()}
-        for axis_name, by_gradient in per_sigma.items()
-    },
-)
-"""
-
-markdown_drift = """\
-## Why the references: removing the drift
-
-With fixed coefficients for the whole mission, `c3 * OOBAGRD3 + c6 * OOBAGRD6`
-drifts over the mission, because the gradients drift: OOBAGRD3 from about
-0.85 K in 2004 to about -0.35 K now, and OOBAGRD6 from about 0.04 K to 0.14 K.
-That comes to about 3" in dy and 2" in dz since 2004 (table below). This
-correction should not take out that slow drift; CALALIGN handles the slow
-changes in the offsets. The coefficients themselves were fit within each
-quarter, so they only describe how the offsets follow the gradients over
-weeks to months.
-
-We compensate for the drift with time-based references. Each row's reference
-is the median of each gradient over the observations in its span (its
-calendar quarter, or up to a nearby N0009 or N0010 CALALIGN start), and the
-correction is measured from it:
-
-`term = c3 * (OOBAGRD3 - ref3) + c6 * (OOBAGRD6 - ref6)`
-
-This subtracts the correction's typical value in each span, so over a span's
-observations its median is close to zero: typically 0.006", at most 0.08".
-(Not exactly zero, because the medians are taken of each gradient, not of the
-correction.) The correction then removes only how each observation differs
-from the span's typical one, which narrows the scatter; each span's median
-offset stays where CALALIGN puts it.
-
-Past quarters use their own observations. A new quarter's observations are
-processed before the quarter is over, so from the release on each new quarter
-uses the previous quarter's medians: the table gains a row, and the CALDB a
-file, each quarter.
-
-The drift the references remove: the correction at each quarter's typical
-gradients, `c3 * ref3 + c6 * ref6`, every second year:
-"""
-
-code_drift = r"""
-references = gradient_term.reference_table()
-drift = references["quarter", "OOBAGRD3", "OOBAGRD6"]
-for axis_name in gradient_term.AXES:
-    drift[f"{axis_name} drift"] = np.round(
-        3600  # deg to arcsec
-        * sum(
-            gradient_term.COEFFICIENTS[axis_name][name]
-            * np.asarray(references[name], float)
-            for name in gradient_term.GRADIENT_MSIDS
-        ),
-        2,
-    )
-    drift[f"{axis_name} drift"].unit = "arcsec"
-rows = sorted(set(range(0, len(drift), 8)) | {len(drift) - 1})
-drift[rows].pprint(max_width=-1)
-"""
-
-markdown_references = """\
-## Reference table
-
-One row per calendar quarter. Observations from its `start` to its `stop`
-(UTC) use its OOBAGRD3 and OOBAGRD6, in K, as ref3 and ref6. The span is the
-quarter, except that a boundary moves to an N0009 or N0010 CALALIGN start
-inside a quarter: 2003Q3 starts on 2003-06-09, 2007Q1 on 2006-12-10, 2012Q4
-on 2012-09-13, 2013Q1 on 2013-01-19, and each third quarter from 2013 to 2021
-on July 2, when that year's CALALIGN file starts. Each row goes into the
-CALALIGN files that start in its span (`REF_OOBAGRD3`, `REF_OOBAGRD6`): one
-file, or more in the early years, where a shipped file starts inside the span.
-`gradient_term()` only looks up the row;
-how the row was made does not matter to it. `from_quarter` is the quarter
-whose observations made the row; `observations` is how many. `basis` is
-`matched` for rows from observations with matched sources (2004 on) and
-`dwells` for rows from every dwell's telemetry (1999Q3 to 2003Q4).
-"""
-
-code_references = r"""
-gradient_term.reference_table().pprint(max_lines=-1, max_width=-1)
-"""
-
-markdown_vectors = """\
-## Test vectors
-
-Real observations and the term each should get, in degrees, with the N0011
-CALALIGN file the CALDB lookup picks at each one's date and the term from
-that file's PERIFIDCORR row (`caldb_files.term_from_perifidcorr()`, the
-formula `aca_corr_fid` would use). The last one has no telemetry, so it gets
-no term. Any other implementation should match these too: from
-`gradient_term()`'s numbers, or from the file.
-"""
-
-code_vectors = r"""
-vectors = gradient_term.vector_table()
-gradients = {name: vectors[name] for name in gradient_term.GRADIENT_MSIDS}
-term = gradient_term.gradient_term(vectors["date"], gradients)
-files = [n0011_perifidcorr(date) for date in vectors["date"]]
-from_file = np.array(
-    [
-        caldb_files.term_from_perifidcorr(
-            row, {name: float(gradients[name][index]) for name in gradients}
-        )
-        for index, (_, row) in enumerate(files)
-    ]
-)
-from_file[~np.isfinite(from_file)] = 0.0  # no telemetry, no term
-vectors["N0011 file"] = [name for name, _ in files]
-vectors["dy from file"] = from_file[:, 0]
-vectors["dz from file"] = from_file[:, 1]
-for name in ("dz", "dy", "dy from file", "dz from file"):
-    vectors[name].unit = "deg"
-    vectors[name].format = ".4e"
-vectors.pprint(max_width=-1)
-for axis_name in gradient_term.AXES:
-    print(
-        f"{axis_name}: largest difference from the vectors (deg),"
-        f" gradient_term() {np.max(np.abs(term[axis_name] - vectors[axis_name])):.1e},"
-        f" the file {np.max(np.abs(vectors[f'{axis_name} from file'] - vectors[axis_name])):.1e}"
-    )
+    for detector, matrix in zip(
+        hdus["CALALIGN"].data["INSTR_ID"],
+        hdus["CALALIGN"].data["ACA_MISALIGN"],
+        strict=True,
+    ):
+        dy, dz, _ = caldb_files.misalign_offsets(np.reshape(matrix, (3, 3)))
+        row = shipped[shipped["detector"] == detector.strip()][0]
+        matrices.add_row([detector.strip(), dy, dz, row["dy"], row["dz"]])
+    for name in matrices.colnames[1:]:
+        matrices[name].format = ".4f"
+    print("ACA_MISALIGN offsets (arcsec), this file and N0010:")
+    matrices.pprint(max_width=-1)
 """
 
 markdown_fid = """\
@@ -546,7 +378,7 @@ acacent.ang_z_sm -= (float)term_dz;
   with the CALALIGN file valid at its start, its own means and its own term.
 - **Suggested, not decided:** a parameter to turn it off, like
   `apply_pericorr` (`OFF`).
-- **Checks:** the term matches the test vectors above;
+- **Checks:** the example below gives the same term and header keywords;
   `scripts/check_calalign_files.py` checks the files' matrices and terms; on a
   real observation, `scripts/compare_asol.py` gives 1.0 on each axis.
 """
@@ -557,8 +389,8 @@ markdown_example = """\
 A made-up aspect interval with obsid 23059's DATE-OBS and mean gradients
 (ACIS-S, 2020-10-27): ACACENT rows every 2.05 s for 5 minutes, good fid slots
 0 to 2 and star slots 3 to 7, and OBC samples every 32.8 s with one bad sample
-in the range. The PERIFIDCORR row is that date's N0011 file's. The fids move
-by minus the term; the stars don't move.
+in the range. The PERIFIDCORR row is the example file's. The fids move by
+minus the term; the stars don't move.
 """
 
 code_example = r"""
@@ -597,11 +429,6 @@ obc = Table(
 )
 obc["OOBAGRD3"][4], obc["OOBAGRD3_GOOD"][4] = 99.0, False  # a bad sample, filled
 
-calalign_file, perifidcorr = n0011_perifidcorr("2020-10-27T18:19:13")
-print("CALALIGN file:", calalign_file)
-for name, value in perifidcorr.items():
-    print(f"  {name} = {value:.6g}")
-print()
 corrected, record = gradient_term_fid_correction(perifidcorr, acacent, [0, 1, 2], obc)
 for key, value in record.items():
     print(f"{key}: {value}")
@@ -699,7 +526,8 @@ def term_header(record: dict) -> fits.Header:
 header = term_header(record)
 print(repr(header))
 print()
-shipped_row = {name: np.float32(0.0) for name in caldb_files.PERISCOPE_COLUMNS}
+# the same row as a shipped file has it: only the periscope coefficients
+shipped_row = {name: perifidcorr[name] for name in caldb_files.PERISCOPE_COLUMNS}
 _, record_shipped = gradient_term_fid_correction(shipped_row, acacent, [0, 1, 2], obc)
 print(repr(term_header(record_shipped)))
 print()
@@ -739,14 +567,8 @@ nb = nbf.v4.new_notebook()
 nb.cells = [
     nbf.v4.new_markdown_cell(markdown_intro),
     nbf.v4.new_code_cell(code_setup.strip("\n")),
-    nbf.v4.new_markdown_cell(markdown_coefficients),
-    nbf.v4.new_code_cell(code_coefficients.strip("\n")),
-    nbf.v4.new_markdown_cell(markdown_drift),
-    nbf.v4.new_code_cell(code_drift.strip("\n")),
-    nbf.v4.new_markdown_cell(markdown_references),
-    nbf.v4.new_code_cell(code_references.strip("\n")),
-    nbf.v4.new_markdown_cell(markdown_vectors),
-    nbf.v4.new_code_cell(code_vectors.strip("\n")),
+    nbf.v4.new_markdown_cell(markdown_file),
+    nbf.v4.new_code_cell(code_file.strip("\n")),
     nbf.v4.new_markdown_cell(markdown_fid),
     nbf.v4.new_markdown_cell(markdown_prototype),
     nbf.v4.new_code_cell(code_prototype.strip("\n")),
@@ -756,8 +578,6 @@ nb.cells = [
     nbf.v4.new_markdown_cell(markdown_headers),
     nbf.v4.new_code_cell(code_headers.strip("\n")),
     nbf.v4.new_markdown_cell(markdown_fid_test),
-    nbf.v4.new_markdown_cell(markdown_module),
-    nbf.v4.new_code_cell(code_module.strip("\n")),
 ]
 
 out_path = HERE / "gradient_term_prototype.ipynb"
