@@ -78,9 +78,9 @@ alone.
   keyword names are placeholders until CXC's conventions settle them.
 
 Below: the example CALALIGN file; how to apply the term to the fid
-centroids, step by step in Python and then in `aca_corr_fid`'s C; a worked
-example with the header keywords it should write; and the test in the aspect
-pipeline.
+centroids, step by step in Python and then in `aca_corr_fid`'s C; the work
+list, by file; a worked example with the header keywords it should write;
+and the test in the aspect pipeline.
 
 How the numbers are made, for background: `gradient_term_calibration.ipynb`
 (the fit; the coefficients in both forms; why each span has its own
@@ -356,11 +356,8 @@ acacent.ang_z_sm -= (float)term_dz;
 - **Already in `aca_corr_fid`:** the good fid slots (`info->datndx`), the fid
   time range (`info->sampdata.tmin`, `tmax`) and the mean gradients
   (`info->obcinfo.meanGradient3`, `meanGradient6`).
-- **New in `asp_get_calib`:** read PERIFIDCORR's eight new columns and write
-  them into eight new FIDPROPS keywords, as `Load_Periscope_corr()` does the
-  four periscope coefficients. `Load_Periscope_corr()` can only fill keywords
-  the FIDPROPS file already has, so the FIDPROPS template needs them too.
-- **Read the new values on their own, in both tools.** `CALALIGN_Open` and
+- **Read the new values on their own,** in `asp_get_calib` and
+  `aca_corr_fid` (work list below). `CALALIGN_Open` and
   `FIDPROPS_Open` fail with `dsFINDCOLUMNERR` when any requested element is
   missing. Today `Load_Periscope_corr()` then falls back to default periscope
   coefficients, and `aca_corr_fid` reopens FIDPROPS without them and turns the
@@ -376,11 +373,75 @@ acacent.ang_z_sm -= (float)term_dz;
   CALALIGN file has no gradient columns (`NOCOLS`).
 - **More than one aspect interval:** each interval is its own pipeline run,
   with the CALALIGN file valid at its start, its own means and its own term.
-- **Suggested, not decided:** a parameter to turn it off, like
-  `apply_pericorr` (`OFF`).
 - **Checks:** the example below gives the same term and header keywords;
   `scripts/check_calalign_files.py` checks the files' matrices and terms; on a
   real observation, `scripts/compare_asol.py` gives 1.0 on each axis.
+"""
+
+markdown_work_list = """\
+### Work list, by file
+
+Each ds15 tool reads and writes only the columns and keywords its data
+product declares. So every new value needs three things: a line in the
+template, `vario/src/vio_data_product.temp`; a field in the product's struct
+(`aspect_lib/<product>.h`); and a binding in its `Define_Elements`
+(`aspect_lib/<product>.c`). The names below are placeholders until CXC
+settles them. FITS keyword names must be 8 characters or fewer, as for the
+periscope keywords: `peri_y_grd3` in the code is `PERIY3` in the file.
+
+**Data products**
+
+| Product | Add | As | Like the existing |
+|---|---|---|---|
+| CALALIGN, extension PERIFIDCORR (`PFIDCORR` in the template) | `grad_y_oobagrd3`, `grad_y_oobagrd6`, `grad_z_oobagrd3`, `grad_z_oobagrd6`, `sig_oobagrd3`, `sig_oobagrd6`, `ref_oobagrd3`, `ref_oobagrd6` | columns, float | `peri_y_oobagrd3` |
+| FIDPROPS | the same eight values | keywords, float | `peri_y_grd3` (`PERIY3`) |
+| ACACENT | `GTRMAPP` (char), `GTRM_DY`, `GTRM_DZ`, `GTRM_G3`, `GTRM_G6`, `GTRM_R3`, `GTRM_R6` | keywords | `cal_file` |
+| ASPSOL | the same seven | keywords | `asp_alg`, `num_fidlights` |
+
+**Tools**
+
+1. **`asp_get_calib`** (`load_acis_fidcorr.c`, called from
+   `asp_get_calib.c`): a new function next to `Load_Periscope_corr()`. It
+   opens the CALALIGN file again, asking for the eight new columns only.
+   If the open fails with `dsFINDCOLUMNERR` (a file from before N0011), it
+   warns and leaves the FIDPROPS keywords unset; otherwise it copies the one
+   row into the eight FIDPROPS keywords. In its own open, an older file
+   never changes the periscope coefficients.
+   - No ds15 tool creates FIDPROPS; they all open an existing file, which
+     comes from an earlier stage (not traced here). `Load_Periscope_corr()`
+     can only fill keywords the file already has, so either that stage
+     writes the eight new keywords, or this function adds them.
+2. **`aca_corr_fid`** (`tool_functions.c`):
+   - Read the eight FIDPROPS keywords in their own step, so that missing
+     ones turn off only the term (`NOCOLS`). Today a missing periscope
+     keyword makes it reopen FIDPROPS without them and turn the periscope
+     correction off; the new keywords must not join that open.
+   - In `apply_centroid_correction()`, compute the term once (the C above)
+     and subtract it from every row of every good fid slot, after the
+     periscope correction.
+   - Write the seven keywords and a `HISTORY` line to the ACACENT header;
+     only `GTRMAPP` when there is no term.
+   - Optional: a parameter to turn the term off, like `apply_pericorr`
+     (`OFF`).
+3. **`asp_solve`** (`ACA_Solve.cc`): it already opens ACACENT and FIDPROPS,
+   and sets aspect solution keywords from its own values (`aspsol.asp_alg`).
+   Read the seven keywords from ACACENT and set them on ASPSOL. In the 23059
+   run, the keywords `asp_solve` sets this way (`ASPALG`, `ASPTYPE`,
+   `NUMFID`, `PITCHAMP`) reach the final aspect solution after
+   `asp_offaxis_corr`, so the new ones should too; confirm on the first run.
+4. **No change:** `asp_combine` (the merged aspect solution carries none of
+   it) and `asp_offaxis_corr`.
+
+**First tests**
+
+- Obsid 23059 with `pcadD2020-10-01alignN0011.fits` as the CALALIGN file
+  (`runasp.py --param align=...`): the ACACENT and aspect solution headers
+  hold the example's seven keywords, and `scripts/compare_asol.py` against a
+  run with the shipped file gives 1.0 on each axis, as the fid-shift test
+  did.
+- The same with the shipped `pcadD2020-07-02alignN0010.fits`: `GTRMAPP =
+  'NOCOLS'`, the periscope correction as before, and the aspect solution the
+  same as today's.
 """
 
 markdown_example = """\
@@ -573,6 +634,7 @@ nb.cells = [
     nbf.v4.new_markdown_cell(markdown_prototype),
     nbf.v4.new_code_cell(code_prototype.strip("\n")),
     nbf.v4.new_markdown_cell(markdown_c),
+    nbf.v4.new_markdown_cell(markdown_work_list),
     nbf.v4.new_markdown_cell(markdown_example),
     nbf.v4.new_code_cell(code_example.strip("\n")),
     nbf.v4.new_markdown_cell(markdown_headers),
