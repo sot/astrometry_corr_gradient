@@ -425,10 +425,12 @@ periscope keywords: `peri_y_grd3` in the code is `PERIY3` in the file.
      (`OFF`).
 3. **`asp_solve`** (`ACA_Solve.cc`): it already opens ACACENT and FIDPROPS,
    and sets aspect solution keywords from its own values (`aspsol.asp_alg`).
-   Read the seven keywords from ACACENT and set them on ASPSOL. In the 23059
-   run, the keywords `asp_solve` sets this way (`ASPALG`, `ASPTYPE`,
-   `NUMFID`, `PITCHAMP`) reach the final aspect solution after
-   `asp_offaxis_corr`, so the new ones should too; confirm on the first run.
+   Read the seven keywords from ACACENT and set them on ASPSOL.
+   `asp_offaxis_corr`, which then rewrites the aspect solution in place,
+   keeps them: 23059's final aspect solution, put back as it was before
+   `asp_offaxis_corr` (corrected columns dropped, `BOREVER` removed) with the
+   seven keywords added, came out of CIAO 4.17's `asp_offaxis_corr` the same
+   as the archived one, with the keywords unchanged.
 4. **No change:** `asp_combine` (the merged aspect solution carries none of
    it) and `asp_offaxis_corr`.
 
