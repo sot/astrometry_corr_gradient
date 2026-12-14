@@ -3,7 +3,7 @@
 From a folder of the shipped CALALIGN files (as in the CALDB) and this
 package's numbers: the coefficients and sigmas (``gradient_term``), the
 reference table (``gradient_term.reference_table()``, 1999Q3 on) and the
-quarterly matrices (``data/calalign_mock_n0011.ecsv``, from 2021-07-02 12:00).
+quarterly matrices (``data/calalign_candidate_n0011.ecsv``, from 2021-07-02 12:00).
 See ``astrometry_corr_gradient.caldb_files`` for what each file holds. Writes
 the files and ``manifest.ecsv`` to OUT_DIR, never into the CALDB:
 
@@ -21,7 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # this checkout's package, before any installed copy
 from astrometry_corr_gradient import caldb_files, gradient_term
 
-QUARTERLY_PATH = ROOT / "astrometry_corr_gradient" / "data" / "calalign_mock_n0011.ecsv"
+QUARTERLY_PATH = (
+    ROOT / "astrometry_corr_gradient" / "data" / "calalign_candidate_n0011.ecsv"
+)
 
 LOGGER = logging.getLogger(__name__)
 

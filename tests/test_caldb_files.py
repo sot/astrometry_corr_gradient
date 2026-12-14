@@ -114,7 +114,7 @@ def shipped_dir(tmp_path):
 
 
 def quarterly_table() -> Table:
-    """Quarterly matrices (dy, dz in arcsec) for 2021Q3 to 2022Q1, as data/calalign_mock_n0011.ecsv holds them."""
+    """Quarterly matrices (dy, dz in arcsec) for 2021Q3 to 2022Q1, as data/calalign_candidate_n0011.ecsv holds them."""
     rows = []
     for number, (start, stop) in enumerate(
         [

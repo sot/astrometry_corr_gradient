@@ -10,7 +10,7 @@ this package's numbers:
   shipped matrix stays in force over exactly the same times as before.
 - **CALALIGN.** Before ``quarterly_from``, the shipped matrices, unchanged.
   From it, the quarterly matrices: each detector's ACA_MISALIGN with that
-  quarter's dy and dz (``data/calalign_mock_n0011.ecsv``) and the shipped
+  quarter's dy and dz (``data/calalign_candidate_n0011.ecsv``) and the shipped
   matrix's roll, and FTS_MISALIGN turned the other way so that
   ``ACA_MISALIGN @ ACA_SC_ALIGN @ FTS_MISALIGN`` (the fid alignment asp_solve
   fits with) stays the shipped one (``compensating_fts_misalign()``). So the
@@ -322,7 +322,7 @@ def reference_for(references: Table, quarter: str) -> Table.Row:
 
 
 def quarterly_offsets(quarterly: Table, quarter: str) -> dict[str, tuple[float, float]]:
-    """Each detector's quarterly dy and dz (arcsec) for ``quarter``, from a table like data/calalign_mock_n0011.ecsv.
+    """Each detector's quarterly dy and dz (arcsec) for ``quarter``, from a table like data/calalign_candidate_n0011.ecsv.
 
     Raises
     ------

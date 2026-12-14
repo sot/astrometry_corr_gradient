@@ -5,7 +5,7 @@ import pytest
 from astropy.table import Table, vstack
 from cxotime import CxoTime
 
-from astrometry_corr_gradient import caldb_files, mock_n0011
+from astrometry_corr_gradient import caldb_files, candidate_n0011
 from astrometry_corr_gradient.calalign import (
     LAST_SHIPPED_START,
     calalign_table,
@@ -171,6 +171,6 @@ def test_last_shipped_start_is_the_latest_shipped_file():
     assert secs(LAST_SHIPPED_START) == max(calalign_table()["start_secs"])
 
 
-def test_the_mock_and_the_file_builder_start_where_the_shipped_files_stop():
-    assert mock_n0011.FIRST_EPOCH == LAST_SHIPPED_START
+def test_the_candidate_matrices_and_the_file_builder_start_where_the_shipped_files_stop():
+    assert candidate_n0011.FIRST_EPOCH == LAST_SHIPPED_START
     assert caldb_files.QUARTERLY_FROM == LAST_SHIPPED_START

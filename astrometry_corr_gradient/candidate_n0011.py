@@ -1,4 +1,4 @@
-"""Mock N0011: the CALALIGN matrices the plan would ship, made from the calibration set.
+"""Candidate N0011: the CALALIGN matrices the plan would ship, made from the calibration set.
 
 One matrix per calendar quarter and detector from 2021-07-02 12:00, where today's
 CALDB stops. Each is set so that observations processed with it have their
@@ -13,8 +13,8 @@ For an epoch's quarter level L and a detector's constant C, the matrix is
 latest shipped matrix (the one the offsets are rebased onto), so
 ``rebased + (matrix - reference) = rebased - L - C``.
 
-These are a mock: version N0011 with a placeholder CALDB release,
-``MOCK_RELEASE``, later than any shipped one. They are kept apart from the
+These are candidates, not yet reviewed or delivered: version N0011 with a
+placeholder CALDB release, ``CANDIDATE_RELEASE``, later than any shipped one. They are kept apart from the
 shipped matrices in ``data/calalign_matrices.ecsv``.
 """
 
@@ -30,7 +30,7 @@ from astrometry_corr_gradient.calibration import (
 )
 from astrometry_corr_gradient.gradient_term import AXES, quarter_index
 
-MOCK_RELEASE = "4.13.0"  # a placeholder, later than every shipped release
+CANDIDATE_RELEASE = "4.13.0"  # a placeholder, later than every shipped release
 FIRST_EPOCH = LAST_SHIPPED_START  # today's CALDB has no matrix after this
 NO_STOP = "2050:001:00:00:00.00"
 EXEMPT = {"dz": (), "dy": ("HRC-I",)}  # detectors that get no constant
@@ -94,13 +94,13 @@ def detector_constants(
     return constants
 
 
-def mock_matrices(
+def candidate_matrices(
     calibration: Table,
     last_complete_quarter: int,
     lagging_from: int | None,
     first_epoch: str = FIRST_EPOCH,
 ) -> Table:
-    """The mock N0011 matrices, in ``calalign.calalign_table()``'s form: one row per quarter and detector.
+    """The candidate N0011 matrices, in ``calalign.calalign_table()``'s form: one row per quarter and detector.
 
     Epochs run from ``first_epoch`` (its quarter's first epoch starts there) to
     the quarter after ``last_complete_quarter``, whose epoch stays valid until a
@@ -126,9 +126,9 @@ def mock_matrices(
         for detector in sorted(reference):
             rows.append(
                 {
-                    "file": f"mock N0011 {quarter_label(index)}",
+                    "file": f"candidate N0011 {quarter_label(index)}",
                     "version": "N0011",
-                    "caldb_version": MOCK_RELEASE,
+                    "caldb_version": CANDIDATE_RELEASE,
                     "detector": detector,
                     "start": start,
                     "stop": stop,

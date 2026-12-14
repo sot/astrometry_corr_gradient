@@ -5,8 +5,8 @@ package's file-building code, and compares what they give each matched source
 in the calibration set with what the validation applies:
 
 - **matrix:** the ACA_MISALIGN of the file the lookup picks (the latest
-  CVSD0001 at or before the observation) against today's CALDB plus the mock
-  N0011 (``calalign.current_caldb_matrices``), as dy and dz;
+  CVSD0001 at or before the observation) against today's CALDB plus the
+  candidate N0011 matrices (``calalign.current_caldb_matrices``), as dy and dz;
 - **term:** the term from the file's PERIFIDCORR columns,
   ``sum of GRAD * (G - REF) / SIG``, against ``gradient_term.gradient_term``;
 - **fid_alignment:** ``ACA_MISALIGN @ ACA_SC_ALIGN @ FTS_MISALIGN`` the same in
@@ -38,7 +38,9 @@ from astrometry_corr_gradient.calalign import calalign_table, current_caldb_matr
 from astrometry_corr_gradient.caldb_files import misalign_offsets
 
 CALIBRATION_SET_PATH = ROOT / "notebooks" / "gradient_term_calibration_set.ecsv"
-MOCK_PATH = ROOT / "astrometry_corr_gradient" / "data" / "calalign_mock_n0011.ecsv"
+CANDIDATE_PATH = (
+    ROOT / "astrometry_corr_gradient" / "data" / "calalign_candidate_n0011.ecsv"
+)
 ARCSEC_PER_DEG = 3600.0
 ARCSEC_PER_RAD = 206264.806
 GRADIENTS = ("OOBAGRD3", "OOBAGRD6")
@@ -211,7 +213,7 @@ def failures(
 
 
 def calibration_sources(
-    calibration_set: Path = CALIBRATION_SET_PATH, mock: Path = MOCK_PATH
+    calibration_set: Path = CALIBRATION_SET_PATH, candidates: Path = CANDIDATE_PATH
 ) -> Sources:
     """The calibration set's sources with the matrix and term the validation applies to them."""
     table = Table.read(calibration_set, format="ascii.ecsv")
@@ -220,7 +222,7 @@ def calibration_sources(
     detectors = np.asarray(table["detector"]).astype(str)
     gradients = {name: np.asarray(table[name], float) for name in GRADIENTS}
     matrices = vstack(
-        [calalign_table(), calalign_table(mock)], metadata_conflicts="silent"
+        [calalign_table(), calalign_table(candidates)], metadata_conflicts="silent"
     )
     dy, dz = current_caldb_matrices(detectors, times, matrices)
     term = gradient_term.gradient_term(dates, gradients)

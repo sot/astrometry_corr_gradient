@@ -109,8 +109,8 @@ least 10 observations), and never change afterwards.
    Q−1's sources (at least 10 observations, `MIN_OBSERVATIONS`); each detector
    has a constant C (none for HRC-I in dy). The matrix is
    `reference − (L + C)`, so observations processed with it have Q−1's median
-   offset at zero. This is what `mock_n0011.mock_matrices()` does for the mock
-   N0011 today. FTS_MISALIGN turns the other way, so that
+   offset at zero. This is what `candidate_n0011.candidate_matrices()` does for the
+   candidate N0011 matrices today. FTS_MISALIGN turns the other way, so that
    `ACA_MISALIGN @ ACA_SC_ALIGN @ FTS_MISALIGN` stays the same
    (`caldb_files.compensating_fts_misalign()`). `asp_solve` fits the fid
    lights with that product and turns the ACA attitude into the spacecraft's
@@ -144,13 +144,15 @@ spans.
 ### Code still to write
 
 Today the repo writes the whole file set at once (`make_calalign_files.py`),
-with mock matrices. Still to write:
+with the candidate matrices. Still to write:
 
 - a quarterly script that makes the one new file for Q from the astromon
-  database (steps 2 to 6), replacing the mock matrices for 2021Q3 to 2026Q3
-  with real ones on the first run;
+  database (steps 2 to 6). Its first run also remakes the candidate matrices
+  for 2021Q3 to 2026Q3 from the current database, for review. Those quarters
+  need no term-removed offsets: their observations were processed without the
+  term;
 - reading term-removed offsets from astromon in the calibration set (step 2),
-  once astromon stores them.
+  once astromon stores them, for the quarters processed after the release.
 
 ## Open questions
 

@@ -438,7 +438,7 @@ markdown_notes = """\
 
 - **To make new numbers:** point `DATABASE` at a newer database and rerun,
   then `python scripts/update_gradient_term_data.py` and
-  `python scripts/make_mock_n0011.py`.
+  `python scripts/make_candidate_n0011.py`.
 - **A new CALALIGN file:** `python scripts/update_calalign_table.py
   /path/to/calalign` rewrites the repo's copy of the matrices.
 - **Not here yet:** a check of the 1999Q3 to 2003Q4 references against

@@ -37,8 +37,8 @@ quarter's values everywhere.
 **The CALALIGN values**
 
 - **Before 2021-07-02:** today's CALDB.
-- **From 2021-07-02:** the mock N0011 matrices,
-  `astrometry_corr_gradient/data/calalign_mock_n0011.ecsv`, one per quarter
+- **From 2021-07-02:** the candidate N0011 matrices,
+  `astrometry_corr_gradient/data/calalign_candidate_n0011.ecsv`, one per quarter
   and detector. They are made the old way: each quarter's median offset,
   without the term, with one constant per detector on top. They go through the
   same matrix code as the shipped CALALIGN files.
@@ -54,10 +54,10 @@ the tables give the same percentiles of |dz| and |dy|.
 **What it shows**
 
 - **The module's numbers** come back exactly from the calibration set.
-- **The mock N0011 matrices work.** Before 2021-07-02 they leave today's CALDB
+- **The candidate N0011 matrices work.** Before 2021-07-02 they leave today's CALDB
   as is. From 2021Q4 on, each quarter's median is at zero, as intended.
   2021Q3's medians are 0.005" in dz and -0.013" in dy: four of its sources
-  come before the first mock matrix, which starts with the last shipped file at
+  come before the first candidate matrix, which starts with the last shipped file at
   2021-07-02 12:00 (two on 2021-07-01, two that morning), so they keep today's
   CALDB.
 - **The term helps in every period.** dr r68 / r90 drops from 0.353" / 0.585"
@@ -81,7 +81,7 @@ from astropy.time import Time
 # this checkout's package, before any installed copy
 sys.path.insert(0, str(Path.cwd().parent))
 sys.path.insert(1, str(Path.cwd().parent / "scripts"))
-from make_mock_n0011 import MOCK_PATH, build
+from make_candidate_n0011 import CANDIDATE_PATH, build
 from update_gradient_term_data import (
     RELEASE_QUARTER,
     handoff_data,
@@ -94,12 +94,12 @@ from astrometry_corr_gradient.calalign import (
     current_caldb_matrices,
     latest_matrices,
 )
-from astrometry_corr_gradient.groups import block_bootstrap_difference
-from astrometry_corr_gradient.mock_n0011 import (
+from astrometry_corr_gradient.candidate_n0011 import (
+    candidate_matrices,
     detector_constants,
-    mock_matrices,
     quarter_levels,
 )
+from astrometry_corr_gradient.groups import block_bootstrap_difference
 
 AXES = gradient_term.AXES
 inputs = Table.read("gradient_term_calibration_set.ecsv", format="ascii.ecsv")
@@ -164,7 +164,7 @@ blocks; "tie" means it doesn't.
 """
 
 code_residuals = r'''
-CUTOVER_DATE = LAST_SHIPPED_START  # mock N0011 from the last shipped file's start
+CUTOVER_DATE = LAST_SHIPPED_START  # candidate N0011 from the last shipped file's start
 shipped = calalign_table()
 reference = latest_matrices(shipped)  # what the offsets are rebased onto
 times = Time(dates).cxcsec
@@ -175,10 +175,10 @@ reference_offsets = {
 last_complete = export_quarter - 1
 
 
-def after_calalign(mock: Table) -> dict[str, np.ndarray]:
-    """The offsets if processed with today's CALDB plus the mock N0011 matrices."""
+def after_calalign(candidates: Table) -> dict[str, np.ndarray]:
+    """The offsets if processed with today's CALDB plus the candidate N0011 matrices."""
     current_dy, current_dz = current_caldb_matrices(
-        detectors, times, vstack([shipped, mock], metadata_conflicts="silent")
+        detectors, times, vstack([shipped, candidates], metadata_conflicts="silent")
     )
     current = {"dz": current_dz, "dy": current_dy}
     return {
@@ -188,26 +188,28 @@ def after_calalign(mock: Table) -> dict[str, np.ndarray]:
     }
 
 
-# the plan: the saved mock N0011 (own quarters before the release); lagging throughout: every quarter lags
-saved = calalign_table(MOCK_PATH)
+# the plan: the saved candidate N0011 (own quarters before the release); lagging throughout: every quarter lags
+saved = calalign_table(CANDIDATE_PATH)
 fresh = build(inputs)
 assert list(saved["start"]) == list(fresh["start"])
 assert list(saved["detector"]) == list(fresh["detector"])
 for axis_name in AXES:
     assert np.allclose(saved[axis_name], fresh[axis_name], rtol=0, atol=1e-9)
-mocks = {
+candidate_sets = {
     "plan": saved,
-    "lagging throughout": mock_matrices(
+    "lagging throughout": candidate_matrices(
         inputs, last_complete_quarter=last_complete, lagging_from=int(quarters.min())
     ),
 }
-calaligns = {scheme: after_calalign(mock) for scheme, mock in mocks.items()}
+calaligns = {
+    scheme: after_calalign(candidates) for scheme, candidates in candidate_sets.items()
+}
 print(
-    f"the saved mock N0011 ({len(saved)} matrices, {saved['start'][0]} to {saved['start'][-1]})"
+    f"the saved candidate N0011 ({len(saved)} matrices, {saved['start'][0]} to {saved['start'][-1]})"
     " matches a fresh build from the calibration set"
 )
 
-# before 2021-07-02 the mock changes nothing: today's CALDB
+# before 2021-07-02 the candidate matrices change nothing: today's CALDB
 before = times < Time(CUTOVER_DATE).cxcsec
 for axis_name in AXES:
     today = offsets[axis_name] + np.asarray(inputs[f"{axis_name}_caldb_shift"], float)
@@ -219,7 +221,7 @@ print("before 2021-07-02: today's CALDB, unchanged")
 
 # each quarter's median is at zero once the detector constants are added back;
 # the first quarter's also counts its sources from before 2021-07-02, which keep today's CALDB
-first_mock_quarter = int(gradient_term.quarter_index(CUTOVER_DATE)[0])
+first_candidate_quarter = int(gradient_term.quarter_index(CUTOVER_DATE)[0])
 levels = quarter_levels(
     inputs, last_complete, gradient_term.label_index(RELEASE_QUARTER)
 )
@@ -232,22 +234,22 @@ for axis_name in AXES:
         index: float(
             np.median(added_back[(quarters == index) & np.isfinite(added_back)])
         )
-        for index in range(first_mock_quarter, last_complete + 1)
+        for index in range(first_candidate_quarter, last_complete + 1)
     }
     assert all(
         abs(median) < 1e-9
         for index, median in medians.items()
-        if index > first_mock_quarter
+        if index > first_candidate_quarter
     )
     print(
         f"{axis_name}: each quarter's median is 0 from"
-        f" {calibration.quarter_label(first_mock_quarter + 1)};"
-        f" {calibration.quarter_label(first_mock_quarter)}'s is"
-        f" {medians[first_mock_quarter]:+.3f} arcsec"
+        f" {calibration.quarter_label(first_candidate_quarter + 1)};"
+        f" {calibration.quarter_label(first_candidate_quarter)}'s is"
+        f" {medians[first_candidate_quarter]:+.3f} arcsec"
     )
-early = int(np.sum((quarters == first_mock_quarter) & before))
+early = int(np.sum((quarters == first_candidate_quarter) & before))
 print(
-    f"({calibration.quarter_label(first_mock_quarter)} has {early} sources from before"
+    f"({calibration.quarter_label(first_candidate_quarter)} has {early} sources from before"
     " 2021-07-02, which keep today's CALDB)"
 )
 
@@ -425,8 +427,8 @@ plt.show()
 markdown_notes = """\
 ## Notes
 
-- **In-sample:** the coefficients were fit on these same sources, and the mock
-  N0011 matrices were made from them.
+- **In-sample:** the coefficients were fit on these same sources, and the
+  candidate N0011 matrices were made from them.
 - **A fairer test:** leave each source out of its own quarter's median, along
   with the sources that share an observation or a catalog counterpart with it.
   The plan since 2021-07-02 is then 0.401" / 0.645" with the term, 0.016" /
