@@ -390,6 +390,16 @@ template, `vario/src/vio_data_product.temp`; a field in the product's struct
 settles them. FITS keyword names must be 8 characters or fewer, as for the
 periscope keywords: `peri_y_grd3` in the code is `PERIY3` in the file.
 
+**The route through FIDPROPS follows the existing convention.** We don't feel
+strongly about it. `aca_corr_fid`'s inputs are ACACENT, FIDPROPS and the OBC
+file, so the periscope coefficients reach it as FIDPROPS keywords that
+`asp_get_calib` copies from CALALIGN; the prototype sends the eight new values
+the same way. Giving `aca_corr_fid` the CALALIGN file as a parameter, and
+reading the eight columns there, would work as well. It would need no new
+FIDPROPS keywords and settle which stage creates FIDPROPS (below), but it
+would add a parameter the pipeline fills with the CALDB file. Use whichever
+fits the pipeline better.
+
 **Data products**
 
 | Product | Name in the code | Name in the file | Type | Like the existing |
