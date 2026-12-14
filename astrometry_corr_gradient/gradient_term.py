@@ -322,7 +322,7 @@ def coefficients_per_sigma(
 
 
 # ---- the data: written by scripts/update_gradient_term_data.py, not by hand ----
-# from gradient_term_calibration_set.ecsv, made 2026-12-02 21:04 UTC, astromon database astromon_gaussian_redo_20261122_2132.h5
+# from gradient_term_calibration_set.ecsv, made 2026-12-14 15:02 UTC, astromon database astromon_gaussian_redo_20261213_2031.h5
 
 COEFFICIENTS = {  # deg per K of each gradient, as CALALIGN's PERIFIDCORR
     "dz": {"OOBAGRD3": 1.3201e-04, "OOBAGRD6": -3.7726e-03},
