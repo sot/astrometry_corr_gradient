@@ -6,7 +6,7 @@ as of 2026-12-08; open questions are at the end.
 
 ## What the pipeline records
 
-The aspect pipeline changes are described for the developers in
+The aspect pipeline changes are described in
 `notebooks/gradient_term_prototype.ipynb`. For astromon, what matters is:
 
 - Each aspect interval is its own pipeline run. It picks its own CALALIGN

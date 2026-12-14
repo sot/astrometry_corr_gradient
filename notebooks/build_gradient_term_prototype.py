@@ -2,11 +2,12 @@
 
 Run this script to (re)build the notebook from scratch; the notebook itself
 is what gets committed and opened, this script is just how it's produced.
-The notebook is for the aspect pipeline's developers: what to implement, the
-example CALALIGN file next to it (pcadD2020-10-01alignN0011.fits), how to
-apply the term to the fid centroids in aca_corr_fid, a worked example with the
-header keywords it should write, and the 23059 pipeline test. How the numbers
-are made is in gradient_term.py and the calibration and validation notebooks.
+The notebook is the reference for adding the gradient term to the aspect
+pipeline. It covers the calculation, the example CALALIGN file next to it
+(pcadD2020-10-01alignN0011.fits), how aca_corr_fid applies the term to the fid
+centroids, the changes by file, a worked example with the header keywords,
+and the 23059 pipeline test. How the numbers are made is in gradient_term.py
+and the calibration and validation notebooks.
 """
 
 from pathlib import Path
@@ -18,76 +19,102 @@ HERE = Path(__file__).parent
 markdown_intro = """\
 # Add an absolute astrometry correction using the periscope gradients OOBAGRD3 and OOBAGRD6
 
-This correction is applied as a shift of the fid centroids, in `aca_corr_fid`.
-Its size is the gradient term, which corrects each observation's dz and dy
-for the periscope gradients OOBAGRD3 and OOBAGRD6.
+This notebook is the reference for adding the gradient term to the aspect
+pipeline. It defines the term, shows where the pipeline applies it, implements
+it as a prototype in Python, and lists the changes by file. An example
+CALALIGN file and a worked example give the expected term and header
+keywords, and the last section summarizes a test in the aspect pipeline on
+obsid 23059.
 
-Its numbers come through the CALDB, as new columns in CALALIGN's PERIFIDCORR,
-next to the periscope coefficients. They come in a new set of CALALIGN files
-(N0011), one per reference span. From 2021-07-02 on, each file also has
-new matrices for its quarter: ACA_MISALIGN, and FTS_MISALIGN turned the other
-way so that the fid alignment `asp_solve` fits with stays as shipped. After
-the release, each quarter gets a new file. The software does not change
-from quarter to quarter.
+## What the gradient term is
 
-The pipeline already corrects the fid centroids with OOBAGRD3 and OOBAGRD6:
-`aca_corr_fid`'s periscope correction, with CALALIGN's PERIFIDCORR
-coefficients. That correction is relative: it removes temporal drift during
-an observation, based on how the gradients change from their mean over the
-observation. So it leaves each observation's average position about where it
-was.
+The pipeline already uses the periscope gradients OOBAGRD3 and OOBAGRD6 to
+correct the fid centroids. That correction, the periscope correction in
+`aca_corr_fid`, is relative. It removes the drift caused by changes in the
+gradients during an observation, measured from their mean over the
+observation, so it leaves the observation's average position where it was.
 
-The new correction is absolute: one constant per observation, from how far
-the observation's mean gradients are from its span's references. It moves
-each observation's average position, which the periscope correction leaves
-alone.
+The mean gradients also predict each observation's absolute astrometry offset
+(X-ray minus catalog position). The gradient term is that prediction: one
+constant pair of offsets, dy and dz, per aspect interval, based on how far the
+interval's mean gradients are from a reference. Subtracting the term from the
+fid centroids moves the aspect solution, and with it the X-ray events, by
+minus the term.
 
-**What to implement**, for each aspect interval, on dz and dy:
+The reference is each gradient's median over the observations in a reference
+span, which is normally a calendar quarter. The term's median over a span is
+therefore close to zero, and each span's median offset stays where its
+CALALIGN matrix puts it.
 
-`term = k3 * (OOBAGRD3 - ref3) / s3 + k6 * (OOBAGRD6 - ref6) / s6`
+## How the numbers reach the pipeline
 
-1. **Gradients:** the interval's mean OOBAGRD3 and OOBAGRD6, in K. Each is a
-   temperature difference between two periscope thermistors (RT 505 to RT 504,
-   and RT 507 to RT 506, as the OBC files describe them), so these K are delta
-   K. In the aspect pipeline, the means `aca_corr_fid` already computes for the
-   periscope correction: over the fid time range, from the first to the last
-   good fid centroid of the interval. (The calibration averaged over each
-   dwell instead; on obsid 23059 the two give terms within 0.0005".)
-2. **Coefficients and sigmas:** k3 and k6 for the axis (deg per sigma) and s3
-   and s6 (K), from PERIFIDCORR's `GRAD_*` and `SIG_*` columns. This is the
-   same CALALIGN file and row that give the periscope coefficients: the file
-   the CALDB lookup picks at the interval's start.
-3. **References:** ref3 and ref6 (K), from the same row's `REF_*` columns.
-   Each file carries its span's references, so the CALDB lookup by time picks
-   them; the pipeline looks up no date.
-4. **Result:** the term in degrees, the expected X-ray minus catalog offset
-   (times 3600 for arcsec). The corrected offset is the observed one minus
-   the term.
-5. **Apply:** in `aca_corr_fid`, subtract the term from every good fid
-   centroid, both in degrees: `ang_y_sm -= term_dy`, `ang_z_sm -= term_dz`.
-6. **Record:** the term and its inputs in the ACACENT and aspect solution
-   headers.
-7. **No term** if a mean gradient is missing, or the CALALIGN file has no
-   gradient columns (a CALDB from before N0011): the term is 0, and the
-   headers say why.
-8. **Check:** the example below gives the same term and header keywords.
+The numbers live in the CALDB, not in the code. A new set of CALALIGN files,
+N0011, has one file per reference span. Each file adds eight columns to the
+PERIFIDCORR extension, next to the four periscope coefficients: the
+coefficients, sigmas and references for the two gradients. The pipeline's
+usual CALDB lookup picks the file that is valid at the start of each aspect
+interval, so the code never looks up a date. After the release, each new
+quarter gets a new CALALIGN file; the software does not change.
 
-**Still open:**
+From 2021-07-02 on, each N0011 file also has new alignment matrices for its
+quarter. ACA_MISALIGN changes, and FTS_MISALIGN changes to compensate, so the
+fid alignment that `asp_solve` fits with stays the same as in the shipped
+files.
 
-- The PERIFIDCORR column names (`GRAD_*`, `SIG_*`, `REF_*`) and the header
-  keyword names are placeholders until CXC's conventions settle them.
+## The calculation
 
-Below: the example CALALIGN file; how to apply the term to the fid
-centroids, step by step in Python and then in `aca_corr_fid`'s C; the work
-list, by file; a worked example with the header keywords it should write;
-and the test in the aspect pipeline.
+For each aspect interval, the term on each axis (dy and dz) is
 
-How the numbers are made, for background: `gradient_term_calibration.ipynb`
-(the fit; the coefficients in both forms; why each span has its own
-reference, the drift it removes; the reference table),
-`gradient_term_validation.ipynb` (that the term works),
-`astrometry_corr_gradient/gradient_term.py` (the numbers themselves), and
-`docs/going_forward.md` (astromon and the quarterly update).
+`term = k3 * (G3 - ref3) / s3 + k6 * (G6 - ref6) / s6`
+
+- **G3 and G6** are the interval's mean OOBAGRD3 and OOBAGRD6, in K. Each
+  gradient is the temperature difference between two periscope thermistors
+  (RT 505 and RT 504, and RT 507 and RT 506, as the OBC files describe them),
+  so these are differences in K. `aca_corr_fid` already computes these means
+  for the periscope correction, over the fid time range: from the first to
+  the last good fid centroid of the interval. (The calibration averaged over
+  each dwell instead; on obsid 23059 the two give terms within 0.0005".)
+- **k3 and k6** are the coefficients for the axis, in degrees per sigma, and
+  **s3 and s6** are the sigmas, in K. They are in PERIFIDCORR's `GRAD_*` and
+  `SIG_*` columns, in the same CALALIGN file and row as the periscope
+  coefficients.
+- **ref3 and ref6** are the references, in K, from the same row's `REF_*`
+  columns. Each file carries the references for its own span.
+
+The term is in degrees (multiply by 3600 for arcsec). It is the expected X-ray
+minus catalog offset, so the corrected offset is the observed offset minus the
+term.
+
+In the pipeline:
+
+1. `aca_corr_fid`, after the periscope correction, subtracts the term from
+   every good fid centroid: `ang_y_sm -= term_dy` and `ang_z_sm -= term_dz`,
+   both in degrees.
+2. The ACACENT and aspect solution headers record the term and its inputs.
+3. If a mean gradient is missing, or the CALALIGN file has no gradient columns
+   (a CALDB from before N0011), no term is applied, and the headers record
+   why.
+
+The worked example below gives the expected term and header keywords.
+
+**Still open:** the PERIFIDCORR column names (`GRAD_*`, `SIG_*`, `REF_*`) and
+the header keyword names are placeholders until they are settled against CXC's
+conventions.
+
+## The rest of this notebook
+
+The sections below cover, in order: the example CALALIGN file; how to apply
+the term to the fid centroids, first step by step in Python and then in
+`aca_corr_fid`'s C; the changes, by file; a worked example with the header
+keywords it should write; and the test in the aspect pipeline.
+
+For background on how the numbers are made, see:
+
+- `gradient_term_calibration.ipynb`: the fit, the coefficients in both forms,
+  why each span has its own reference, and the reference table.
+- `gradient_term_validation.ipynb`: evidence that the term works.
+- `astrometry_corr_gradient/gradient_term.py`: the numbers themselves.
+- `docs/going_forward.md`: astromon and the quarterly update.
 """
 
 code_setup = r"""
@@ -106,13 +133,14 @@ from astrometry_corr_gradient import calalign, caldb_files, gradient_term
 markdown_file = """\
 ## The example CALALIGN file
 
-`pcadD2020-10-01alignN0011.fits`, next to this notebook: the N0011 file an
-aspect interval starting from 2020-10-01 to 2020-12-31 gets, obsid 23059's
-among them (the example below). It has the shipped files' extensions.
-PERIFIDCORR still has one row, with the eight new columns after the four
-periscope coefficients, all 4-byte floats. Its matrices are N0010's,
-unchanged: the quarterly matrices start on 2021-07-02. So a pipeline run with
-it in place of `pcadD2020-07-02alignN0010.fits` changes only the term.
+`pcadD2020-10-01alignN0011.fits`, in this directory, is the N0011 file for
+aspect intervals that start between 2020-10-01 and 2020-12-31. Obsid 23059,
+which the example below uses, is one of them. The file has the same extensions
+as the shipped CALALIGN files. PERIFIDCORR still has one row, now with the
+eight new columns after the four periscope coefficients, all 4-byte floats.
+The matrices are the same as N0010's, because the quarterly matrices start on
+2021-07-02. Running the pipeline with this file in place of
+`pcadD2020-07-02alignN0010.fits` therefore changes only the term.
 """
 
 code_file = r"""
@@ -157,72 +185,74 @@ with fits.open(CALALIGN_FILE) as hdus:
 """
 
 markdown_fid = """\
-## Applying it: shift the fid centroids
+## Applying the term: shift the fid centroids
 
-The term goes where the periscope correction already is: `aca_corr_fid`
-(ds15 `tool_functions.c`, `apply_centroid_correction()`). That function loops
-over the ACACENT rows and, for every row of every good fid slot, corrects
-`ang_y_sm` and `ang_z_sm` (degrees) twice:
+The term belongs where the periscope correction already is: in
+`aca_corr_fid`, in `apply_centroid_correction()` (ds15 `tool_functions.c`).
+That function loops over the ACACENT rows and applies two corrections to
+`ang_y_sm` and `ang_z_sm` (degrees) for every row of every good fid slot:
 
-1. **ACIS thermal correction** (`apply_thermalcorr`): scales the fid positions
-   about their center of expansion with the ACIS detector housing
-   temperature. ACIS only; it turns itself off when the good fids are HRC's.
-2. **Periscope correction** (`apply_pericorr`): removes how OOBAGRD3 and
-   OOBAGRD6 change during the observation, relative to their mean. Its
-   coefficients come from CALALIGN's PERIFIDCORR: `asp_get_calib`
-   (`Load_Periscope_corr()`, `load_acis_fidcorr.c`) reads PERIFIDCORR's one
-   row and writes the four values into FIDPROPS keywords (`PERI_Y_GRD3` and
-   the rest), which `aca_corr_fid` reads. ACIS and HRC.
+1. The **ACIS thermal correction** (`apply_thermalcorr`) scales the fid
+   positions about their center of expansion according to the ACIS detector
+   housing temperature. It applies to ACIS only and turns itself off when the
+   good fids are HRC's.
+2. The **periscope correction** (`apply_pericorr`) removes the effect of
+   changes in OOBAGRD3 and OOBAGRD6 during the observation, relative to their
+   mean. It applies to both ACIS and HRC. Its coefficients come from
+   CALALIGN's PERIFIDCORR: `asp_get_calib` (`Load_Periscope_corr()` in
+   `load_acis_fidcorr.c`) reads PERIFIDCORR's one row and writes the four
+   values into FIDPROPS keywords (`PERI_Y_GRD3` and the rest), which
+   `aca_corr_fid` then reads.
 
-The term is one more subtraction after those, the same for every row of the
-observation. It needs the periscope correction's mean gradients, so it applies
-wherever the periscope correction does, HRC included:
+The term is one more subtraction after these two, the same for every row of
+the interval:
 
 ```
 ang_y_sm -= term_dy
 ang_z_sm -= term_dz
 ```
 
-- **Axes and sign:** dy goes with `ang_y_sm` and dz with `ang_z_sm`, with the
-  same sign. `caldb_files.term_from_perifidcorr()` gives the two numbers, in
-  degrees.
-- **Gradients:** `info->obcinfo.meanGradient3` and `meanGradient6`, which
-  `calc_periscope_corr_values()` already computes: the mean of the OBC
-  engineering samples over the fid centroids' time range, with bad samples
-  interpolated. Without them (no usable OBC data, or `apply_pericorr` off)
-  there is no term.
-- **Coefficients, sigmas and references:** the same route as the periscope
-  coefficients. `asp_get_calib` reads PERIFIDCORR's new columns from the
-  CALALIGN file it already uses, which the CALDB lookup picked at the
-  aspect interval's start. It writes them into new FIDPROPS keywords, and
-  `aca_corr_fid` reads them from there.
+Because the term uses the periscope correction's mean gradients, it applies
+wherever the periscope correction does, HRC included.
 
-With the periscope correction, each good fid centroid becomes
+- **Axes and sign:** dy goes with `ang_y_sm` and dz with `ang_z_sm`, with the
+  same sign. `caldb_files.term_from_perifidcorr()` computes both, in degrees.
+- **Gradients:** the means are `info->obcinfo.meanGradient3` and
+  `meanGradient6`, which `calc_periscope_corr_values()` already computes as
+  the mean of the OBC
+  engineering samples over the fid centroids' time range, with bad samples
+  interpolated. If they are not available (no usable OBC data, or
+  `apply_pericorr` turned off), there is no term.
+- **Coefficients, sigmas and references** follow the same route as the
+  periscope coefficients. `asp_get_calib` reads PERIFIDCORR's new columns from
+  the CALALIGN file it already uses (the one the CALDB lookup picked for the
+  start of the aspect interval) and writes them into new FIDPROPS keywords,
+  which `aca_corr_fid` reads.
+
+With both corrections, each good fid centroid becomes
 
 ```
 ang_y_sm -= peri_y_grd3 * (G3(t) - mean G3) + peri_y_grd6 * (G6(t) - mean G6) + term_dy
 ```
 
-and likewise `ang_z_sm` with the z coefficients and `term_dz`. The periscope
-correction removes how the gradients change during the observation; the term
-removes how far their mean is from the span's reference.
-
-Below: the whole correction as runnable Python, step by step; what changes in
-`aca_corr_fid`'s C; the work list, by file; an example; the header keywords;
-and the test in the aspect pipeline.
+and likewise for `ang_z_sm`, with the z coefficients and `term_dz`. The
+periscope correction removes how the gradients change during the observation;
+the term removes how far their mean is from the span's reference.
 """
 
 markdown_prototype = """\
 ### The correction, step by step
 
-`gradient_term_fid_correction()` below is the whole correction for one aspect
-interval, in the order `aca_corr_fid` would run it. It works on plain ACACENT
-and OBC columns, the good fid slots from FIDPROPS, and the PERIFIDCORR row's
-gradient columns (as FIDPROPS would carry them). Steps 1 and 2 exist in
-`aca_corr_fid` already, for the periscope correction; they are here so the
-prototype runs on its own. Steps 3 to 5 are new. `scripts/shift_fids.py`
-runs the same steps on real files, with the term from `gradient_term.py`
-instead of a CALALIGN file. It is what the aspect pipeline test used.
+`gradient_term_fid_correction()` below applies the whole correction to one
+aspect interval, in the order `aca_corr_fid` would. Its inputs are plain
+ACACENT and OBC columns, the good fid slots from FIDPROPS, and the gradient
+columns of the PERIFIDCORR row, which FIDPROPS would carry in the pipeline.
+Steps 1 and 2 already exist in `aca_corr_fid` for the periscope correction;
+they are repeated here so the prototype runs on its own. Steps 3 to 5 are new.
+
+`scripts/shift_fids.py` runs the same steps on real files, taking the term
+from `gradient_term.py` instead of a CALALIGN file. We used it for the aspect
+pipeline test.
 """
 
 code_prototype = r'''
@@ -247,7 +277,7 @@ def gradient_term_fid_correction(
     obc: Table,
     kalman_alg: int = EGAUSS,
 ) -> tuple[Table, dict]:
-    """The gradient term applied to one aspect interval's fid centroids, as aca_corr_fid would.
+    """Apply the gradient term to one aspect interval's fid centroids, as aca_corr_fid would.
 
     perifidcorr: the PERIFIDCORR row of the CALALIGN file the CALDB lookup
         picked at the interval's start (in the pipeline, the FIDPROPS keywords
@@ -263,8 +293,8 @@ def gradient_term_fid_correction(
 
     Returns the corrected ACACENT and a record of what was done.
     """
-    # 1. The fid time range. aca_corr_fid has it: info->sampdata.tmin, tmax.
-    #    The first and last time of the good fid rows with status DATA_NORMAL
+    # 1. Find the fid time range (in aca_corr_fid: info->sampdata.tmin, tmax):
+    #    the first and last times of the good fid rows with status DATA_NORMAL
     #    and the Kalman filter's algorithm.
     usable = (
         np.isin(acacent["slot"], good_fid_slots)
@@ -276,12 +306,12 @@ def gradient_term_fid_correction(
     tmin = float(acacent["time"][usable].min())
     tmax = float(acacent["time"][usable].max())
 
-    # 2. The mean gradients. aca_corr_fid has them, for the periscope
-    #    correction: info->obcinfo.meanGradient3 and meanGradient6, from
-    #    calc_periscope_corr_values(). The OBC samples with
-    #    tmin <= TIME <= tmax; bad samples filled by linear interpolation over
-    #    sample index (the nearest good value at either end); then the plain
-    #    mean, before any smoothing.
+    # 2. Average the gradients (in aca_corr_fid, for the periscope correction:
+    #    info->obcinfo.meanGradient3 and meanGradient6, from
+    #    calc_periscope_corr_values()). Take the OBC samples with
+    #    tmin <= TIME <= tmax, fill bad samples by linear interpolation over
+    #    sample index (the nearest good value at either end), then take the
+    #    plain mean, before any smoothing.
     in_range = (obc["TIME"] >= tmin) & (obc["TIME"] <= tmax)
     means = {}
     for name in gradient_term.GRADIENT_MSIDS:
@@ -292,18 +322,18 @@ def gradient_term_fid_correction(
         index = np.arange(len(values))
         means[name] = float(np.mean(np.interp(index, index[good], values[good])))
 
-    # 3. NEW: the term, which is the fid shift (deg), once per aspect
-    #    interval, from the PERIFIDCORR row:
-    #    GRAD * (mean - REF) / SIG, summed over the two gradients.
+    # 3. NEW: compute the term (the fid shift, deg) once per aspect interval
+    #    from the PERIFIDCORR row: GRAD * (mean - REF) / SIG, summed over the
+    #    two gradients.
     if any(name not in perifidcorr for name in GRADIENT_COLUMNS):
         # a CALALIGN file from before N0011: warn, and leave the centroids
         return acacent, {"applied": False, "status": "NOCOLS", "means": means}
     shift_y_deg, shift_z_deg = caldb_files.term_from_perifidcorr(perifidcorr, means)
 
-    # 4. NEW: subtract it from every row of every good fid slot, whatever its
-    #    algorithm or status (as the other two corrections do), after the
-    #    periscope correction. In aca_corr_fid's row loop:
-    #    acacent.ang_y_sm -= (float)term_dy, and likewise z.
+    # 4. NEW: after the periscope correction, subtract the term from every row
+    #    of every good fid slot, whatever its algorithm or status, as the
+    #    other two corrections do. In aca_corr_fid's row loop:
+    #    acacent.ang_y_sm -= (float)term_dy, and likewise for z.
     corrected = acacent.copy()
     new_y, new_z = gradient_term.shift_fid_centroids(
         acacent["slot"],
@@ -316,7 +346,7 @@ def gradient_term_fid_correction(
     corrected["ang_y_sm"][:] = new_y
     corrected["ang_z_sm"][:] = new_z
 
-    # 5. NEW: record what was done in the headers (below).
+    # 5. NEW: record what was done, for the headers (below).
     return corrected, {
         "applied": True,
         "status": "APPLIED",
@@ -338,9 +368,9 @@ def gradient_term_fid_correction(
 markdown_c = """\
 ### What changes in `aca_corr_fid`
 
-In `apply_centroid_correction()`, steps 3 and 4 above. `grad_y_grd3` and the
-rest are the new FIDPROPS keywords, from PERIFIDCORR's `GRAD_*`, `SIG_*` and
-`REF_*` (names to be settled):
+Steps 3 and 4 above go into `apply_centroid_correction()`. `grad_y_grd3` and
+the rest are the new FIDPROPS keywords, copied from PERIFIDCORR's `GRAD_*`,
+`SIG_*` and `REF_*` columns (names to be settled):
 
 ```c
 /* once, before the row loop: the gradient term (deg) */
@@ -357,48 +387,52 @@ acacent.ang_z_sm -= (float)term_dz;
 - **Already in `aca_corr_fid`:** the good fid slots (`info->datndx`), the fid
   time range (`info->sampdata.tmin`, `tmax`) and the mean gradients
   (`info->obcinfo.meanGradient3`, `meanGradient6`).
-- **Read the new values on their own,** in `asp_get_calib` and
-  `aca_corr_fid` (work list below). `CALALIGN_Open` and
-  `FIDPROPS_Open` fail with `dsFINDCOLUMNERR` when any requested element is
-  missing. Today `Load_Periscope_corr()` then falls back to default periscope
-  coefficients, and `aca_corr_fid` reopens FIDPROPS without them and turns the
-  periscope correction off. If the new elements were requested in the same
-  open, a CALALIGN file from before N0011 (or a FIDPROPS without the new
-  keywords) would turn the periscope correction off as well as the term.
-- **No date and no table in the code.** The CALDB lookup picks the CALALIGN
-  file valid at the aspect interval's start, and each file carries its span's
-  references. A new quarter needs a new file, not new software.
-- **No term** (warn, and leave the centroids as they are) when the mean
-  gradients don't exist (the periscope correction is off or has no usable OBC
-  data: `NOTELEM`), there are no normal fid centroids (`NOFIDS`), or the
-  CALALIGN file has no gradient columns (`NOCOLS`).
+- **The new values are read separately** from the periscope coefficients, in
+  both `asp_get_calib` and `aca_corr_fid` (see the changes by file, below).
+  `CALALIGN_Open` and `FIDPROPS_Open` fail with `dsFINDCOLUMNERR` if any
+  requested element is missing. Today, when that happens,
+  `Load_Periscope_corr()` falls back to default periscope coefficients, and
+  `aca_corr_fid` reopens FIDPROPS without them and turns the periscope
+  correction off. If the new elements were requested in the same open, a
+  CALALIGN file from before N0011 (or a FIDPROPS file without the new
+  keywords) would turn off the periscope correction as well as the term.
+- **No dates or tables in the code.** The CALDB lookup picks the CALALIGN file
+  that is valid at the start of the aspect interval, and each file carries its
+  span's references. A new quarter needs a new file, not new software.
+- **When there is no term,** `aca_corr_fid` warns and leaves the centroids
+  unchanged. This
+  happens when the mean gradients don't exist (the periscope correction is off
+  or has no usable OBC data: `NOTELEM`), when there are no normal fid
+  centroids (`NOFIDS`), or when the CALALIGN file has no gradient columns
+  (`NOCOLS`).
 - **More than one aspect interval:** each interval is its own pipeline run,
   with the CALALIGN file valid at its start, its own means and its own term.
-- **Checks:** the example below gives the same term and header keywords;
-  `scripts/check_calalign_files.py` checks the files' matrices and terms; on a
-  real observation, `scripts/compare_asol.py` gives 1.0 on each axis.
+- **Checks:** the worked example below gives the expected term and header
+  keywords; `scripts/check_calalign_files.py` checks the files' matrices and
+  terms; and on a real observation, `scripts/compare_asol.py` should give 1.0
+  on each axis.
 """
 
 markdown_work_list = """\
-### Work list, by file
+### Changes by file
 
-Each ds15 tool reads and writes only the columns and keywords its data
+Each ds15 tool reads and writes only the columns and keywords that its data
 product declares. So every new value needs three things: a line in the
-template, `vario/src/vio_data_product.temp`; a field in the product's struct
-(`aspect_lib/<product>.h`); and a binding in its `Define_Elements`
+template `vario/src/vio_data_product.temp`, a field in the product's struct
+(`aspect_lib/<product>.h`), and a binding in its `Define_Elements`
 (`aspect_lib/<product>.c`). The names below are placeholders until CXC
-settles them. FITS keyword names must be 8 characters or fewer, as for the
+settles them. FITS keyword names must be 8 characters or fewer, as with the
 periscope keywords: `peri_y_grd3` in the code is `PERIY3` in the file.
 
-**The route through FIDPROPS follows the existing convention.** We don't feel
-strongly about it. `aca_corr_fid`'s inputs are ACACENT, FIDPROPS and the OBC
-file, so the periscope coefficients reach it as FIDPROPS keywords that
-`asp_get_calib` copies from CALALIGN; the prototype sends the eight new values
-the same way. Giving `aca_corr_fid` the CALALIGN file as a parameter, and
-reading the eight columns there, would work as well. It would need no new
-FIDPROPS keywords and settle which stage creates FIDPROPS (below), but it
-would add a parameter the pipeline fills with the CALDB file. Use whichever
-fits the pipeline better.
+**Routing the values through FIDPROPS follows the existing convention, but we
+don't feel strongly about it.** `aca_corr_fid`'s inputs are ACACENT, FIDPROPS
+and the OBC file, so the periscope coefficients reach it as FIDPROPS keywords
+that `asp_get_calib` copies from CALALIGN. The prototype sends the eight new
+values the same way. The alternative is to give `aca_corr_fid` the CALALIGN
+file as a parameter and read the eight columns there. That needs no new
+FIDPROPS keywords and avoids the question of which stage creates FIDPROPS
+(below), but it adds a parameter that the pipeline must fill with the CALDB
+file. Either route would work.
 
 **Data products**
 
@@ -411,68 +445,71 @@ fits the pipeline better.
 | | `gtrm_dy`, `gtrm_dz` | `GTRM_DY`, `GTRM_DZ` | double | ASPSOL's `pitchamp` |
 | | `gtrm_g3`, `gtrm_g6`, `gtrm_r3`, `gtrm_r6` | `GTRM_G3`, `GTRM_G6`, `GTRM_R3`, `GTRM_R6` | float | ACACENT's `t_int` (`INTGTIME`) |
 
-Each value keeps the type the pipeline holds it in: the term in double, as
-the C above computes it; the gradients, sigmas and references in float, as
-`meanGradient3` and the CALALIGN columns are. The FIDPROPS names are new
-suggestions, 8 characters or fewer like the periscope ones; `GRDSIG` and
-`GRDREF` rather than `SIG` and `REF` so they read as the gradient term's.
+Each value keeps the type the pipeline already holds it in. The term is a
+double, as the C above computes it; the gradients, sigmas and references are
+floats, as `meanGradient3` and the CALALIGN columns are. The FIDPROPS names
+are new suggestions, 8 characters or fewer like the periscope ones. We chose
+`GRDSIG` and `GRDREF` rather than `SIG` and `REF` so it is clear they belong
+to the gradient term.
 
 **Tools**
 
 1. **`asp_get_calib`** (`load_acis_fidcorr.c`, called from
-   `asp_get_calib.c`): a new function next to `Load_Periscope_corr()`. It
-   opens the CALALIGN file again, asking for the eight new columns only.
-   If the open fails with `dsFINDCOLUMNERR` (a file from before N0011), it
-   warns and leaves the FIDPROPS keywords unset; otherwise it copies the one
-   row into the eight FIDPROPS keywords. In its own open, an older file
-   never changes the periscope coefficients.
-   - No ds15 tool creates FIDPROPS; they all open an existing file, which
-     comes from an earlier stage (not traced here). `Load_Periscope_corr()`
-     can only fill keywords the file already has, so either that stage
-     writes the eight new keywords, or this function adds them.
+   `asp_get_calib.c`): a new function next to `Load_Periscope_corr()` opens
+   the CALALIGN file again, requesting only the eight new columns. If the
+   open fails with `dsFINDCOLUMNERR` (a file from before N0011), the function
+   warns and leaves the FIDPROPS keywords unset; otherwise it copies the row
+   into the eight FIDPROPS keywords. Because it uses its own open, an older
+   file never affects the periscope coefficients.
+   - No ds15 tool creates FIDPROPS. They all open an existing file, made by
+     an earlier stage that we have not traced. `Load_Periscope_corr()` can
+     only fill keywords the file already has, so either that earlier stage
+     must write the eight new keywords, or this function must add them.
 2. **`aca_corr_fid`** (`tool_functions.c`):
-   - Read the eight FIDPROPS keywords in their own step, so that missing
-     ones turn off only the term (`NOCOLS`). Today a missing periscope
-     keyword makes it reopen FIDPROPS without them and turn the periscope
-     correction off; the new keywords must not join that open.
-   - In `apply_centroid_correction()`, compute the term once (the C above)
-     and subtract it from every row of every good fid slot, after the
-     periscope correction.
-   - Write the seven keywords and a `HISTORY` line to the ACACENT header;
-     only `GTRMAPP` when there is no term.
-   - Optional: a parameter to turn the term off, like `apply_pericorr`
+   - It reads the eight FIDPROPS keywords in a separate step, so that missing
+     keywords turn off only the term (`NOCOLS`). Today a missing periscope
+     keyword makes `aca_corr_fid` reopen FIDPROPS without the periscope
+     keywords and turn the periscope correction off; the new keywords are
+     not part of that open.
+   - In `apply_centroid_correction()`, it computes the term once (the C
+     above) and subtracts it from every row of every good fid slot, after
+     the periscope correction.
+   - It writes the seven keywords and a `HISTORY` line to the ACACENT
+     header, or only `GTRMAPP` when there is no term.
+   - Optionally, a parameter turns the term off, like `apply_pericorr`
      (`OFF`).
-3. **`asp_solve`** (`ACA_Solve.cc`): it already opens ACACENT and FIDPROPS,
-   and sets aspect solution keywords from its own values (`aspsol.asp_alg`).
-   Read the seven keywords from ACACENT and set them on ASPSOL.
-   `asp_offaxis_corr`, which then rewrites the aspect solution in place,
-   keeps them: 23059's final aspect solution, put back as it was before
-   `asp_offaxis_corr` (corrected columns dropped, `BOREVER` removed) with the
-   seven keywords added, came out of CIAO 4.17's `asp_offaxis_corr` the same
-   as the archived one, with the keywords unchanged.
-4. **No change:** `asp_combine` (the merged aspect solution carries none of
-   it) and `asp_offaxis_corr`.
+3. **`asp_solve`** (`ACA_Solve.cc`) already opens ACACENT and FIDPROPS, and
+   sets some aspect solution keywords from its own values
+   (`aspsol.asp_alg`). It also reads the seven keywords from ACACENT and sets
+   them on ASPSOL. `asp_offaxis_corr`, which rewrites the aspect solution in
+   place at the end of the pipeline, keeps them. To check this, we took
+   23059's final aspect solution, restored it to its state before
+   `asp_offaxis_corr` (dropped the corrected columns and removed `BOREVER`),
+   added the seven keywords, and ran CIAO 4.17's `asp_offaxis_corr` on it.
+   The output matched the archived file, and the keywords were unchanged.
+4. **No change** is needed in `asp_combine` (the merged aspect solution
+   carries none of this) or in `asp_offaxis_corr`.
 
-**First tests**
+**Tests**
 
-- Obsid 23059 with `pcadD2020-10-01alignN0011.fits` as the CALALIGN file
-  (`runasp.py --param align=...`): the ACACENT and aspect solution headers
+- With `pcadD2020-10-01alignN0011.fits` as the CALALIGN file for obsid 23059
+  (`runasp.py --param align=...`), the ACACENT and aspect solution headers
   hold the example's seven keywords, and `scripts/compare_asol.py` against a
-  run with the shipped file gives 1.0 on each axis, as the fid-shift test
-  did.
-- The same with the shipped `pcadD2020-07-02alignN0010.fits`: `GTRMAPP =
-  'NOCOLS'`, the periscope correction as before, and the aspect solution the
-  same as today's.
+  run with the shipped file gives 1.0 on each axis, as in the fid-shift test.
+- With the shipped `pcadD2020-07-02alignN0010.fits` instead, `GTRMAPP` is
+  `'NOCOLS'`, the periscope correction runs as before, and the aspect
+  solution is the same as today's.
 """
 
 markdown_example = """\
 ### Example
 
-A made-up aspect interval with obsid 23059's DATE-OBS and mean gradients
-(ACIS-S, 2020-10-27): ACACENT rows every 2.05 s for 5 minutes, good fid slots
-0 to 2 and star slots 3 to 7, and OBC samples every 32.8 s with one bad sample
-in the range. The PERIFIDCORR row is the example file's. The fids move by
-minus the term; the stars don't move.
+This is a made-up aspect interval with obsid 23059's DATE-OBS and mean
+gradients (ACIS-S, 2020-10-27). It has ACACENT rows every 2.05 s for 5
+minutes, good fid slots 0 to 2, star slots 3 to 7, and OBC samples every
+32.8 s, with one bad sample in the fid time range. The PERIFIDCORR row comes
+from the example file. The fid centroids should move by minus the term, and
+the stars should not move.
 """
 
 code_example = r"""
@@ -540,44 +577,45 @@ summary.pprint(max_width=-1)
 markdown_headers = """\
 ### Record the term in the headers
 
-A few header keywords say whether the term was applied, by how much and from
-which numbers. astromon needs them: it takes the applied term back out of each
-observation's offsets before fitting the next quarter's matrices, and checks
-it against its own recompute (`docs/going_forward.md`). They also tell a
-future calibration which observations already have the term, so none is
-corrected twice.
+A few header keywords record whether the term was applied, how large it was,
+and which numbers produced it. astromon needs them: before fitting the next
+quarter's matrices, it removes the applied term from each observation's
+offsets and checks it against its own recomputation
+(`docs/going_forward.md`). The keywords also tell a future calibration which
+observations already have the term, so that none is corrected twice.
 
 | Keyword | Value | Why |
 |---|---|---|
-| `GTRMAPP` | `APPLIED`, or why not: `NOCOLS` (the CALALIGN file has no gradient columns), `NOTELEM` (no mean gradients), `NOFIDS` (no normal fid centroids), `OFF` (turned off) | Tells "no term" from a term of 0 |
-| `GTRM_DY`, `GTRM_DZ` | The term, deg | What was applied: the fid shift itself |
-| `GTRM_G3`, `GTRM_G6` | The mean gradients used, K | The one input not in the CALDB; shows whether a recompute differs because of the averaging |
-| `GTRM_R3`, `GTRM_R6` | The references used, K | The span's reference, readable without a CALDB copy |
+| `GTRMAPP` | `APPLIED`, or the reason it was not: `NOCOLS` (the CALALIGN file has no gradient columns), `NOTELEM` (no mean gradients), `NOFIDS` (no normal fid centroids), `OFF` (turned off) | Distinguishes "no term" from a term of 0 |
+| `GTRM_DY`, `GTRM_DZ` | The term, deg | The fid shift that was applied |
+| `GTRM_G3`, `GTRM_G6` | The mean gradients used, K | The one input not in the CALDB; shows whether a recomputed term differs because of the averaging |
+| `GTRM_R3`, `GTRM_R6` | The references used, K | The span's references, readable without a copy of the CALDB |
 
-Plus a `HISTORY` line in words.
+There is also a `HISTORY` line describing the shift.
 
 - **Not recorded:** the coefficients and sigmas, the CALALIGN file name, the
-  reference quarter or a version. The coefficients and sigmas stay the same
-  until a refit, and `CALDBVER` (already in every aspect solution) plus the
-  interval's start time identify the file.
-- **Where:** the ACACENT header, where the correction happens, and each
-  aspect interval's aspect solution (`asol1`): users and astromon see the
-  aspect solution, not ACACENT. `asp_solve` has to write them there itself.
-  The pipeline copies headers with CIAO's header library, which carries only
-  a fixed list of keywords, so in the 23059 test the keywords written into
-  ACACENT did not reach the aspect solution.
+  reference quarter and a version number. The coefficients and sigmas stay
+  the same until the next refit, and `CALDBVER` (already in every aspect
+  solution) together with the interval's start time identifies the file.
+- **Where:** in the ACACENT header, where the correction happens, and in each
+  aspect interval's aspect solution (`asol1`), because users and astromon see
+  the aspect solution, not ACACENT. `asp_solve` has to write them there
+  itself. The pipeline copies headers with CIAO's header library, which
+  carries only a fixed list of keywords, so in the 23059 test the keywords
+  written into ACACENT did not reach the aspect solution.
 - **Not in the merged aspect solution** (`ASPSOLOBI`, which `asp_combine`
-  makes from the intervals): astromon reads the interval files, and
-  `asp_combine` does not change.
-- **FITS limits:** names up to 8 characters, cards of 80, string values up to
-  68 characters, `HISTORY` text up to 72 characters per card. All of these
-  fit. Longer names would need the non-standard HIERARCH convention.
-- **Names and format** are only a suggestion; CXC's keyword conventions come
-  first.
+  makes from the intervals): astromon reads the interval files, so
+  `asp_combine` does not need to change.
+- **FITS limits:** names up to 8 characters, 80-character cards, string
+  values up to 68 characters, and `HISTORY` text up to 72 characters per
+  card. All of these keywords fit. Longer names would need the non-standard
+  HIERARCH convention.
+- **Names and format** are only a suggestion; CXC's keyword conventions take
+  precedence.
 
-The cards for the example above, then for the same aspect interval with a
-shipped CALALIGN file (before N0011), whose PERIFIDCORR has only the
-periscope coefficients:
+Below are the cards for the example above, and then for the same aspect
+interval with a shipped CALALIGN file (before N0011), whose PERIFIDCORR has
+only the periscope coefficients:
 """
 
 code_headers = r'''
@@ -622,27 +660,30 @@ print(
 markdown_fid_test = """\
 ### Tested in the aspect pipeline
 
-On obsid 23059 the aspect pipeline ran twice: as usual, and with the fid
-centroids shifted as above, by `scripts/shift_fids.py` right after
-`aca_corr_fid`, with the term from `gradient_term.py` (the CALALIGN files did
-not exist yet). Its log gave term dy +0.5928", dz +0.4364";
-ang_y_sm -= 0.000164668 deg, ang_z_sm -= 0.000121215 deg, on 58,752 rows of 3
-good fid slots. The example gives the same term in arcsec to 4 decimals. In
-degrees it differs by up to 1.3e-8 (0.00005"): the coefficients and
-references in `gradient_term.py` were revised after the test.
+We ran the aspect pipeline on obsid 23059 twice: once as usual, and once with
+the fid centroids shifted as above by `scripts/shift_fids.py`, right after
+`aca_corr_fid`. That run took the term from `gradient_term.py`, because the
+CALALIGN files did not exist yet. Its log gave a term of dy +0.5928" and dz
++0.4364", applied as ang_y_sm -= 0.000164668 deg and
+ang_z_sm -= 0.000121215 deg on 58,752 rows of 3 good fid slots. The example
+above gives the same term in arcsec to 4 decimal places. In degrees the two
+differ by up to 1.3e-8 (0.00005"), because the coefficients and references in
+`gradient_term.py` were revised after the test.
 
-- **Aspect solution:** the shifted run's aspect solution moves X-ray events by
-  -0.591" in y and -0.435" in z, 0.997 times minus the term on both axes
-  (`scripts/compare_asol.py`). A wrong sign would give -1; swapped axes, 0.74
-  and 1.36. The shift shows up first in the aspect solution's dy and dz, then,
-  after `asp_offaxis_corr` at the end of the pipeline, in its attitude.
-- **Sources:** after chandra_repro with each aspect solution and celldetect,
-  the three sources matched to catalog counterparts moved by the same amount.
-  Their offsets from the catalog went from 0.61", 0.49" and 0.68" to 0.14",
-  0.25" and 0.07".
+- **Aspect solution:** with the shifted run's aspect solution, X-ray events
+  move by -0.591" in y and -0.435" in z, which is 0.997 times minus the term
+  on both axes (`scripts/compare_asol.py`). A wrong sign would give -1, and
+  swapped axes would give 0.74 and 1.36. The shift appears first in the
+  aspect solution's dy and dz and then, after `asp_offaxis_corr` at the end of
+  the pipeline, in its attitude.
+- **Sources:** we ran chandra_repro with each aspect solution, then
+  celldetect. The three sources matched to catalog counterparts all moved by
+  the same amount, and their offsets from the catalog went from 0.61", 0.49"
+  and 0.68" to 0.14", 0.25" and 0.07".
 
-23059 is in the calibration set, so this checks how the term is applied, not
-the term itself; `gradient_term_validation.ipynb` checks the term.
+Because 23059 is in the calibration set, this test checks how the term is
+applied, not the term itself. `gradient_term_validation.ipynb` checks the
+term.
 """
 
 nb = nbf.v4.new_notebook()

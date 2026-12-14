@@ -74,7 +74,8 @@ quarter.
   matrix and term against what the validation applies, the fid alignment
   (ACA_MISALIGN @ ACA_SC_ALIGN @ FTS_MISALIGN) the same in every file, and
   every file's references (`python scripts/check_calalign_files.py OUT_DIR`).
-- `notebooks/`: the calibration, the prototype for the developers, and the
+- `notebooks/`: the calibration, the prototype (the reference for the
+  pipeline change), and the
   residual check. Each notebook is built by its `build_*.py` script. The
   prototype reads `notebooks/pcadD2020-10-01alignN0011.fits`, one file of the
   set (obsid 23059's).
