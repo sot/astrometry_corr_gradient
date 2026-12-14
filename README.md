@@ -131,6 +131,10 @@ calibration also uses the Ska environment's cheta, kadi and cxotime.
 python -m pytest
 ```
 
+## License
+
+BSD 3-Clause, as the other sot packages; see `LICENSE`.
+
 ## Where it came from
 
 Copied from the astrometry repository, where the gradient term was chosen and
