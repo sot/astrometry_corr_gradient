@@ -208,7 +208,8 @@ correction removes how the gradients change during the observation; the term
 removes how far their mean is from the span's reference.
 
 Below: the whole correction as runnable Python, step by step; what changes in
-`aca_corr_fid`'s C; an example; and the test in the aspect pipeline.
+`aca_corr_fid`'s C; the work list, by file; an example; the header keywords;
+and the test in the aspect pipeline.
 """
 
 markdown_prototype = """\
@@ -391,12 +392,20 @@ periscope keywords: `peri_y_grd3` in the code is `PERIY3` in the file.
 
 **Data products**
 
-| Product | Add | As | Like the existing |
-|---|---|---|---|
-| CALALIGN, extension PERIFIDCORR (`PFIDCORR` in the template) | `grad_y_oobagrd3`, `grad_y_oobagrd6`, `grad_z_oobagrd3`, `grad_z_oobagrd6`, `sig_oobagrd3`, `sig_oobagrd6`, `ref_oobagrd3`, `ref_oobagrd6` | columns, float | `peri_y_oobagrd3` |
-| FIDPROPS | the same eight values | keywords, float | `peri_y_grd3` (`PERIY3`) |
-| ACACENT | `GTRMAPP` (char), `GTRM_DY`, `GTRM_DZ`, `GTRM_G3`, `GTRM_G6`, `GTRM_R3`, `GTRM_R6` | keywords | `cal_file` |
-| ASPSOL | the same seven | keywords | `asp_alg`, `num_fidlights` |
+| Product | Name in the code | Name in the file | Type | Like the existing |
+|---|---|---|---|---|
+| CALALIGN, extension PERIFIDCORR (`PFIDCORR` in the template): columns | `grad_y_oobagrd3`, `grad_y_oobagrd6`, `grad_z_oobagrd3`, `grad_z_oobagrd6`, `sig_oobagrd3`, `sig_oobagrd6`, `ref_oobagrd3`, `ref_oobagrd6` | the same, in upper case (`GRAD_Y_OOBAGRD3` and so on, as in the example file) | float | `peri_y_oobagrd3` |
+| FIDPROPS: keywords | `grad_y_grd3`, `grad_y_grd6`, `grad_z_grd3`, `grad_z_grd6` | `GRADY3`, `GRADY6`, `GRADZ3`, `GRADZ6` | float | `peri_y_grd3` (`PERIY3`) |
+| | `sig_grd3`, `sig_grd6`, `ref_grd3`, `ref_grd6` | `GRDSIG3`, `GRDSIG6`, `GRDREF3`, `GRDREF6` | float | |
+| ACACENT and ASPSOL: keywords | `gtrm_app` | `GTRMAPP` | char | ACACENT's `cal_file`, ASPSOL's `asp_alg` |
+| | `gtrm_dy`, `gtrm_dz` | `GTRM_DY`, `GTRM_DZ` | double | ASPSOL's `pitchamp` |
+| | `gtrm_g3`, `gtrm_g6`, `gtrm_r3`, `gtrm_r6` | `GTRM_G3`, `GTRM_G6`, `GTRM_R3`, `GTRM_R6` | float | ACACENT's `t_int` (`INTGTIME`) |
+
+Each value keeps the type the pipeline holds it in: the term in double, as
+the C above computes it; the gradients, sigmas and references in float, as
+`meanGradient3` and the CALALIGN columns are. The FIDPROPS names are new
+suggestions, 8 characters or fewer like the periscope ones; `GRDSIG` and
+`GRDREF` rather than `SIG` and `REF` so they read as the gradient term's.
 
 **Tools**
 
